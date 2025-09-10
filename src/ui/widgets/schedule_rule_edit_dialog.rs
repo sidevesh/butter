@@ -54,6 +54,16 @@ mod imp {
         #[template_child]
         pub prune_on_battery_switch: TemplateChild<gtk::Switch>,
         #[template_child]
+        pub smb_server: TemplateChild<gtk::Entry>,
+        #[template_child]
+        pub smb_share: TemplateChild<gtk::Entry>,
+        #[template_child]
+        pub smb_location: TemplateChild<gtk::Entry>,
+        #[template_child]
+        pub smb_username: TemplateChild<gtk::Entry>,
+        #[template_child]
+        pub smb_password: TemplateChild<gtk::Entry>,
+        #[template_child]
         pub remove_group: TemplateChild<adw::PreferencesGroup>,
         #[template_child]
         pub stack: TemplateChild<gtk::Stack>,
@@ -132,6 +142,11 @@ mod imp {
                         self.post_prune_entry.set_text(rule.post_prune.as_str().as_ref());
                         self.snapshot_on_battery_switch.set_active(rule.snapshot_on_battery);
                         self.prune_on_battery_switch.set_active(rule.prune_on_battery);
+                        self.smb_server.set_text(rule.smb_server.as_str().as_ref());
+                        self.smb_share.set_text(rule.smb_share.as_str().as_ref());
+                        self.smb_location.set_text(rule.smb_location.as_str().as_ref());
+                        self.smb_username.set_text(rule.smb_username.as_str().as_ref());
+                        self.smb_password.set_text(rule.smb_password.as_str().as_ref());
                     } else {
                         self.hourly_cell.set_value(24.0);
                         self.daily_cell.set_value(30.0);
@@ -142,6 +157,11 @@ mod imp {
                         self.post_prune_entry.set_text("");
                         self.snapshot_on_battery_switch.set_active(true);
                         self.prune_on_battery_switch.set_active(true);
+                        self.smb_server.set_text("");
+                        self.smb_share.set_text("");
+                        self.smb_location.set_text("");
+                        self.smb_username.set_text("");
+                        self.smb_password.set_text("");
                     }
                 }
                 _ => unimplemented!(),
@@ -249,6 +269,11 @@ impl ScheduleRuleEditDialog {
         new_rule.post_prune = imp.post_prune_entry.text().into();
         new_rule.snapshot_on_battery = imp.snapshot_on_battery_switch.is_active();
         new_rule.prune_on_battery = imp.prune_on_battery_switch.is_active();
+        new_rule.smb_server = imp.smb_server.text().into();
+        new_rule.smb_share = imp.smb_share.text().into();
+        new_rule.smb_location = imp.smb_location.text().into();
+        new_rule.smb_username = imp.smb_username.text().into();
+        new_rule.smb_password = imp.smb_password.text().into();
 
         let res = if let Some(original) = imp.original.get() {
             store.update_rule(original.inner(), &new_rule)
