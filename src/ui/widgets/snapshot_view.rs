@@ -8,7 +8,7 @@ use crate::{
     ui::{
         prelude::*,
         store::Store,
-        widgets::{AppWindow, SnapshotCreationWindow, SubvolumeLabelCell},
+        widgets::{AppWindow, SnapshotCreationWindow, SnapshotDetailsWindow, SubvolumeLabelCell},
     },
 };
 
@@ -259,6 +259,19 @@ impl SnapshotView {
             view.open_snapshot(idx);
         }));
 
+        let show_details_action = gio::SimpleAction::new("show-details", None);
+        show_details_action.connect_activate(glib::clone!(@weak self as view => move |_, _| {
+            let selection_model = view.imp().column_view.get().model().unwrap();
+            let selection = selection_model.selection();
+            if selection.size() != 1 {
+                println!("show-details: selection size should be 1");
+                return;
+            }
+            let idx = selection.nth(0);
+            let subvol: GSubvolume = selection_model.item(idx).unwrap().downcast().unwrap();
+            view.show_snapshot_details(&subvol);
+        }));
+
         let rename_action = gio::SimpleAction::new("rename", None);
         rename_action.connect_activate(glib::clone!(@weak self as view => move |_, _| {
             let imp = view.imp();
@@ -305,11 +318,13 @@ impl SnapshotView {
 
         let actions = &imp.actions;
         actions.add_action(&open_action);
+        actions.add_action(&show_details_action);
         actions.add_action(&rename_action);
         actions.add_action(&delete_action);
 
         let mut single_actions = imp.single_select_actions.borrow_mut();
         single_actions.push(open_action);
+        single_actions.push(show_details_action);
         single_actions.push(rename_action);
         self.insert_action_group("view", Some(actions));
     }
@@ -398,6 +413,14 @@ impl SnapshotView {
 
     pub fn present_creation_window(&self) {
         let win = SnapshotCreationWindow::new(&self.store());
+        let app_win = self.root().and_then(|w| w.downcast::<gtk::Window>().ok());
+        win.set_transient_for(app_win.as_ref());
+        win.set_modal(true);
+        win.present();
+    }
+
+    fn show_snapshot_details(&self, subvolume: &GSubvolume) {
+        let win = SnapshotDetailsWindow::new(subvolume);
         let app_win = self.root().and_then(|w| w.downcast::<gtk::Window>().ok());
         win.set_transient_for(app_win.as_ref());
         win.set_modal(true);

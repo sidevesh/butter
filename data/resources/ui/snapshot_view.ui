@@ -18,6 +18,10 @@
           <attribute name="action">view.open</attribute>
         </item>
         <item>
+          <attribute name="label" translatable="yes">Show Details</attribute>
+          <attribute name="action">view.show-details</attribute>
+        </item>
+        <item>
           <attribute name="label" translatable="yes">Rename…</attribute>
           <attribute name="action">view.rename</attribute>
         </item>

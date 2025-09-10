@@ -18,3 +18,5 @@ mod snapshot_creation_window;
 pub use snapshot_creation_window::SnapshotCreationWindow;
 mod snapshot_view;
 pub use snapshot_view::SnapshotView;
+mod snapshot_details_window;
+pub use snapshot_details_window::SnapshotDetailsWindow;

@@ -188,6 +188,32 @@
                         </child>
                       </object>
                     </child>
+                    <child>
+                      <object class="AdwActionRow">
+                        <property name="title" translatable="yes">Scripts</property>
+                        <property name="subtitle" translatable="yes">Pre and post snapshot and prune scripts</property>
+                        <property name="activatable">True</property>
+                        <signal name="activated" handler="show_scripts" swapped="yes" />
+                        <child>
+                          <object class="GtkImage">
+                            <property name="icon-name">go-next-symbolic</property>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="AdwActionRow">
+                        <property name="title" translatable="yes">Network Backup</property>
+                        <property name="subtitle" translatable="yes">Samba network share configuration</property>
+                        <property name="activatable">True</property>
+                        <signal name="activated" handler="show_network_backup" swapped="yes" />
+                        <child>
+                          <object class="GtkImage">
+                            <property name="icon-name">go-next-symbolic</property>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
 
                   </object>
                 </child>
@@ -216,146 +242,6 @@
                         <child type="suffix">
                           <object class="GtkSwitch" id="prune_on_battery_switch">
                             <property name="valign">center</property>
-                          </object>
-                        </child>
-                      </object>
-                    </child>
-
-                  </object>
-                </child>
-
-                <child>
-                  <object class="AdwPreferencesGroup">
-                    <property name="title" translatable="yes">Network Share to backup to</property>
-                    <property name="description" translatable="yes">Details of the network share to backup to</property>
-
-                    <child>
-                      <object class="AdwActionRow">
-                        <property name="title" translatable="yes">Address</property>
-                        <property name="title-lines">1</property>
-                        <child type="suffix">
-                          <object class="GtkEntry" id="smb_server">
-                            <property name="valign">center</property>
-                            <property name="hexpand">True</property>
-                          </object>
-                        </child>
-                      </object>
-                    </child>
-
-                    <child>
-                      <object class="AdwActionRow">
-                        <property name="title" translatable="yes">Share</property>
-                        <property name="title-lines">1</property>
-                        <child type="suffix">
-                          <object class="GtkEntry" id="smb_share">
-                            <property name="valign">center</property>
-                            <property name="hexpand">True</property>
-                          </object>
-                        </child>
-                      </object>
-                    </child>
-
-                    <child>
-                      <object class="AdwActionRow">
-                        <property name="title" translatable="yes">Location</property>
-                        <property name="title-lines">1</property>
-                        <child type="suffix">
-                          <object class="GtkEntry" id="smb_location">
-                            <property name="valign">center</property>
-                            <property name="hexpand">True</property>
-                          </object>
-                        </child>
-                      </object>
-                    </child>
-
-                    <child>
-                      <object class="AdwActionRow">
-                        <property name="title" translatable="yes">Username</property>
-                        <property name="title-lines">1</property>
-                        <child type="suffix">
-                          <object class="GtkEntry" id="smb_username">
-                            <property name="valign">center</property>
-                            <property name="hexpand">True</property>
-                          </object>
-                        </child>
-                      </object>
-                    </child>
-
-                    <child>
-                      <object class="AdwActionRow">
-                        <property name="title" translatable="yes">Password</property>
-                        <property name="title-lines">1</property>
-                        <child type="suffix">
-                          <object class="GtkEntry" id="smb_password">
-                            <property name="valign">center</property>
-                            <property name="hexpand">True</property>
-                          </object>
-                        </child>
-                      </object>
-                    </child>
-                  </object>
-                </child>
-
-                <child>
-                  <object class="AdwPreferencesGroup">
-                    <property name="title" translatable="yes">Pre and Post Snapshot scripts</property>
-                    <property name="description" translatable="yes">Scripts to run before and after the snapshot,&#10;Scripts get the source and target paths passed as arguments,&#10;If the Pre Snapshot script is provided and it fails then the backup would not be performed,&#10;Scripts need to be only writable by root for safety,&#10;Please note that the scripts are run as root and you may cause damage to your system if you are not careful.</property>
-
-                    <child>
-                      <object class="AdwActionRow">
-                        <property name="title" translatable="yes">Pre Snapshot</property>
-                        <property name="title-lines">1</property>
-                        <child type="suffix">
-                          <object class="GtkEntry" id="pre_snapshot_entry">
-                            <property name="valign">center</property>
-                            <property name="hexpand">True</property>
-                          </object>
-                        </child>
-                      </object>
-                    </child>
-
-                    <child>
-                      <object class="AdwActionRow">
-                        <property name="title" translatable="yes">Post Snapshot</property>
-                        <property name="title-lines">1</property>
-                        <child type="suffix">
-                          <object class="GtkEntry" id="post_snapshot_entry">
-                            <property name="valign">center</property>
-                            <property name="hexpand">True</property>
-                          </object>
-                        </child>
-                      </object>
-                    </child>
-
-                  </object>
-                </child>
-
-                <child>
-                  <object class="AdwPreferencesGroup">
-                    <property name="title" translatable="yes">Pre and Post Prune scripts</property>
-                    <property name="description" translatable="yes">Scripts to run before and after pruning snapshots based on the retention policy,&#10;Scripts get the snapshot path passed as argument,&#10;If the Pre Prune script is provided and it fails then the backup would not be pruned,&#10;Scripts need to be only writable by root for safety,&#10;Please note that the scripts are run as root and you may cause damage to your system if you are not careful.</property>
-
-                    <child>
-                      <object class="AdwActionRow">
-                        <property name="title" translatable="yes">Pre Prune</property>
-                        <property name="title-lines">1</property>
-                        <child type="suffix">
-                          <object class="GtkEntry" id="pre_prune_entry">
-                            <property name="valign">center</property>
-                            <property name="hexpand">True</property>
-                          </object>
-                        </child>
-                      </object>
-                    </child>
-
-                    <child>
-                      <object class="AdwActionRow">
-                        <property name="title" translatable="yes">Post Prune</property>
-                        <property name="title-lines">1</property>
-                        <child type="suffix">
-                          <object class="GtkEntry" id="post_prune_entry">
-                            <property name="valign">center</property>
-                            <property name="hexpand">True</property>
                           </object>
                         </child>
                       </object>
@@ -465,6 +351,164 @@
                         <style>
                           <class name="boxed-list" />
                         </style>
+                      </object>
+                    </child>
+                  </object>
+                </child>
+              </object>
+            </property>
+          </object>
+        </child>
+
+        <child>
+          <object class="GtkStackPage">
+            <property name="name">scripts</property>
+            <property name="child">
+              <object class="AdwPreferencesPage">
+                <child>
+                  <object class="AdwPreferencesGroup">
+                    <property name="title" translatable="yes">Pre and Post Snapshot scripts</property>
+                    <property name="description" translatable="yes">Scripts to run before and after the snapshot,&#10;Scripts get the source and target paths passed as arguments,&#10;If the Pre Snapshot script is provided and it fails then the backup would not be performed,&#10;Scripts need to be only writable by root for safety,&#10;Please note that the scripts are run as root and you may cause damage to your system if you are not careful.</property>
+
+                    <child>
+                      <object class="AdwActionRow">
+                        <property name="title" translatable="yes">Pre Snapshot</property>
+                        <property name="title-lines">1</property>
+                        <child type="suffix">
+                          <object class="GtkEntry" id="pre_snapshot_entry">
+                            <property name="valign">center</property>
+                            <property name="hexpand">True</property>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
+
+                    <child>
+                      <object class="AdwActionRow">
+                        <property name="title" translatable="yes">Post Snapshot</property>
+                        <property name="title-lines">1</property>
+                        <child type="suffix">
+                          <object class="GtkEntry" id="post_snapshot_entry">
+                            <property name="valign">center</property>
+                            <property name="hexpand">True</property>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
+
+                  </object>
+                </child>
+
+                <child>
+                  <object class="AdwPreferencesGroup">
+                    <property name="title" translatable="yes">Pre and Post Prune scripts</property>
+                    <property name="description" translatable="yes">Scripts to run before and after pruning snapshots based on the retention policy,&#10;Scripts get the snapshot path passed as argument,&#10;If the Pre Prune script is provided and it fails then the backup would not be pruned,&#10;Scripts need to be only writable by root for safety,&#10;Please note that the scripts are run as root and you may cause damage to your system if you are not careful.</property>
+
+                    <child>
+                      <object class="AdwActionRow">
+                        <property name="title" translatable="yes">Pre Prune</property>
+                        <property name="title-lines">1</property>
+                        <child type="suffix">
+                          <object class="GtkEntry" id="pre_prune_entry">
+                            <property name="valign">center</property>
+                            <property name="hexpand">True</property>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
+
+                    <child>
+                      <object class="AdwActionRow">
+                        <property name="title" translatable="yes">Post Prune</property>
+                        <property name="title-lines">1</property>
+                        <child type="suffix">
+                          <object class="GtkEntry" id="post_prune_entry">
+                            <property name="valign">center</property>
+                            <property name="hexpand">True</property>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
+
+                  </object>
+                </child>
+              </object>
+            </property>
+          </object>
+        </child>
+
+        <child>
+          <object class="GtkStackPage">
+            <property name="name">network_backup</property>
+            <property name="child">
+              <object class="AdwPreferencesPage">
+                <child>
+                  <object class="AdwPreferencesGroup">
+                    <property name="title" translatable="yes">Network Share to backup to</property>
+                    <property name="description" translatable="yes">Details of the network share to backup to</property>
+
+                    <child>
+                      <object class="AdwActionRow">
+                        <property name="title" translatable="yes">Address</property>
+                        <property name="title-lines">1</property>
+                        <child type="suffix">
+                          <object class="GtkEntry" id="smb_server">
+                            <property name="valign">center</property>
+                            <property name="hexpand">True</property>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
+
+                    <child>
+                      <object class="AdwActionRow">
+                        <property name="title" translatable="yes">Share</property>
+                        <property name="title-lines">1</property>
+                        <child type="suffix">
+                          <object class="GtkEntry" id="smb_share">
+                            <property name="valign">center</property>
+                            <property name="hexpand">True</property>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
+
+                    <child>
+                      <object class="AdwActionRow">
+                        <property name="title" translatable="yes">Location</property>
+                        <property name="title-lines">1</property>
+                        <child type="suffix">
+                          <object class="GtkEntry" id="smb_location">
+                            <property name="valign">center</property>
+                            <property name="hexpand">True</property>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
+
+                    <child>
+                      <object class="AdwActionRow">
+                        <property name="title" translatable="yes">Username</property>
+                        <property name="title-lines">1</property>
+                        <child type="suffix">
+                          <object class="GtkEntry" id="smb_username">
+                            <property name="valign">center</property>
+                            <property name="hexpand">True</property>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
+
+                    <child>
+                      <object class="AdwActionRow">
+                        <property name="title" translatable="yes">Password</property>
+                        <property name="title-lines">1</property>
+                        <child type="suffix">
+                          <object class="GtkEntry" id="smb_password">
+                            <property name="valign">center</property>
+                            <property name="hexpand">True</property>
+                          </object>
+                        </child>
                       </object>
                     </child>
                   </object>

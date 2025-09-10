@@ -149,6 +149,8 @@ pub fn create_butter_snapshot(src_mnt: &Path, dst_mnt: &Path, readonly: bool) ->
         uuid: libbtrfsutil::subvolume_info(dst_mnt)
             .or_else(|e| Err(e.os_error()))?
             .uuid(),
+        pre_snapshot_hook: Default::default(),
+        post_snapshot_hook: Default::default(),
     };
     write_as_json(&metadata_dir.join("info.json"), &metadata)?;
 

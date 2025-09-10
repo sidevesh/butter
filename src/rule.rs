@@ -9,7 +9,7 @@ use chrono::{DateTime, Datelike, NaiveDateTime, Timelike, Utc};
 use log;
 use serde::{Deserialize, Serialize};
 
-use crate::{config, daemon::btrfs::create_butter_snapshot, subvolume::SnapshotMetadata};
+use crate::{config, daemon::btrfs::create_butter_snapshot, subvolume::{SnapshotMetadata, HookExecutionInfo}};
 
 use self::name::RandomName;
 
@@ -277,7 +277,7 @@ fn prepare_external_backup_resources(smb_server: &str, smb_share: &str, smb_loca
     // Create mount point if it doesn't exist
     if let Err(err) = create_mount_point(&smb_mount_point) {
         eprintln!("{}", err);
-        cleanup_external_backup_resources(&smb_mount_point, false, None, None, None, false);
+        cleanup_external_backup_resources(&smb_mount_point, false, None, None, None, Some(false));
         exit(1);
     }
 
@@ -291,7 +291,7 @@ fn prepare_external_backup_resources(smb_server: &str, smb_share: &str, smb_loca
         .args(&["-t", "cifs", "-o", &smb_mount_options, &format!("//{}/{}", smb_server, smb_share), &smb_mount_point])
         .status() {
             eprintln!("Failed to mount SMB share: {}", err);
-            cleanup_external_backup_resources(&smb_mount_point, false, None, None, None, false);
+            cleanup_external_backup_resources(&smb_mount_point, false, None, None, None, Some(false));
             exit(1);
     }
 
@@ -303,7 +303,7 @@ fn prepare_external_backup_resources(smb_server: &str, smb_share: &str, smb_loca
     if !std::path::Path::new(&sparsefile).exists() {
         if let Err(err) = create_sparsefile(&sparsefile, &smb_mount_point) {
             eprintln!("{}", err);
-            cleanup_external_backup_resources(&smb_mount_point, true, None, None, None, false);
+            cleanup_external_backup_resources(&smb_mount_point, true, None, None, None, Some(false));
             exit(1);
         } else {
             newly_created = true;
@@ -315,7 +315,7 @@ fn prepare_external_backup_resources(smb_server: &str, smb_share: &str, smb_loca
         Ok(output) => Some(String::from_utf8_lossy(&output.stdout).trim().to_string()),
         Err(err) => {
             eprintln!("Failed to set up loop device: {}", err);
-            cleanup_external_backup_resources(&smb_mount_point, true, if newly_created { Some(&sparsefile) } else { None }, None, None, false);
+            cleanup_external_backup_resources(&smb_mount_point, true, if newly_created { Some(&sparsefile) } else { None }, None, None, Some(false));
             exit(1);
         }
     };
@@ -325,7 +325,7 @@ fn prepare_external_backup_resources(smb_server: &str, smb_share: &str, smb_loca
         if let Some(device) = &loop_device {
             if let Err(err) = Command::new("mkfs.btrfs").arg("-f").arg(&device).status() {
                 eprintln!("Failed to format loop device as Btrfs: {}", err);
-                cleanup_external_backup_resources(&smb_mount_point, true, Some(&sparsefile), Some(&device), None, false);
+                cleanup_external_backup_resources(&smb_mount_point, true, Some(&sparsefile), Some(&device), None, Some(false));
                 exit(1);
             }
         }
@@ -414,6 +414,12 @@ impl RuleSubvolume {
         let mut name = RandomName::new();
         for _ in 0..16 {
             let target_path = self.target_dir.join(name.as_str());
+            
+            // Initialize hook execution info
+            let mut pre_hook_info = HookExecutionInfo::default();
+            let mut post_hook_info = HookExecutionInfo::default();
+            
+            // Execute pre-snapshot hook
             if !rule.pre_snapshot.is_empty() {
                 // ensure that the pre_snapshot script is only writable by root to prevent tampering
                 let pre_snapshot_path = PathBuf::from(&rule.pre_snapshot);
@@ -422,29 +428,40 @@ impl RuleSubvolume {
                     eprintln!("Pre Snapshot script is writable by non-root users, aborting snapshot");
                     return Err(anyhow::anyhow!("Pre snapshot script is writable by non-root users"));
                 }
+                
+                pre_hook_info.executed = true;
+                pre_hook_info.timestamp = Some(Utc::now());
+                
                 let mut cmd = std::process::Command::new("sh");
                 cmd.arg("-c").arg(format!("{} {} {}", rule.pre_snapshot, self.path.display(), target_path.display()));
                 let res = cmd.output();
                 match res {
                     Ok(output) => {
+                        pre_hook_info.exit_code = output.status.code();
+                        pre_hook_info.stdout = String::from_utf8_lossy(&output.stdout).to_string();
+                        pre_hook_info.stderr = String::from_utf8_lossy(&output.stderr).to_string();
+                        
                         if !output.status.success() {
                             let error_code = output.status.code();
                             if let Some(code) = error_code {
-                                eprintln!("Pre Snapshot script failed, aborting snapshot, exit code: {}, error: {}", code, String::from_utf8_lossy(&output.stderr));
+                                eprintln!("Pre Snapshot script failed, aborting snapshot, exit code: {}, error: {}", code, pre_hook_info.stderr);
                             } else {
-                                eprintln!("Pre Snapshot script failed, aborting snapshot, error: {}", String::from_utf8_lossy(&output.stderr));
+                                eprintln!("Pre Snapshot script failed, aborting snapshot, error: {}", pre_hook_info.stderr);
                             }
                             return Err(anyhow::anyhow!("Pre Snapshot script failed"));
                         }
                     }
                     Err(e) => {
+                        pre_hook_info.stderr = format!("Failed to execute: {}", e);
                         eprintln!("failed to run Pre Snapshot script: {}", e);
                         return Err(e.into());
                     }
                 }
             }
+            
             match create_butter_snapshot(&self.path, &target_path, true) {
                 Ok(_) => {
+                    // Execute post-snapshot hook
                     if !rule.post_snapshot.is_empty() {
                         // ensure that the post_snapshot script is only writable by root to prevent tampering
                         let post_snapshot_path = PathBuf::from(&rule.post_snapshot);
@@ -453,13 +470,42 @@ impl RuleSubvolume {
                             eprintln!("Post Snapshot script is writable by non-root users, not running Post Snapshot script");
                             return Err(anyhow::anyhow!("Post Snapshot script is writable by non-root users"));
                         }
+                        
+                        post_hook_info.executed = true;
+                        post_hook_info.timestamp = Some(Utc::now());
+                        
                         let mut cmd = std::process::Command::new("sh");
                         cmd.arg("-c").arg(format!("{} {} {}", rule.post_snapshot, self.path.display(), target_path.display()));
                         let res = cmd.output();
-                        if let Err(e) = res {
-                            eprintln!("failed to run Post Snapshot script: {}", e);
+                        match res {
+                            Ok(output) => {
+                                post_hook_info.exit_code = output.status.code();
+                                post_hook_info.stdout = String::from_utf8_lossy(&output.stdout).to_string();
+                                post_hook_info.stderr = String::from_utf8_lossy(&output.stderr).to_string();
+                            }
+                            Err(e) => {
+                                post_hook_info.stderr = format!("Failed to execute: {}", e);
+                                eprintln!("failed to run Post Snapshot script: {}", e);
+                            }
                         }
                     }
+                    
+                    // Update the snapshot metadata with hook execution information
+                    let metadata_dir = target_path.join(".butter");
+                    let metadata_path = metadata_dir.join("info.json");
+                    if let Ok(metadata_bytes) = fs::read(&metadata_path) {
+                        if let Ok(mut metadata) = serde_json::from_slice::<SnapshotMetadata>(&metadata_bytes) {
+                            metadata.pre_snapshot_hook = pre_hook_info;
+                            metadata.post_snapshot_hook = post_hook_info;
+                            
+                            if let Ok(updated_bytes) = serde_json::to_vec_pretty(&metadata) {
+                                if let Err(e) = fs::write(&metadata_path, updated_bytes) {
+                                    eprintln!("Failed to update snapshot metadata with hook info: {}", e);
+                                }
+                            }
+                        }
+                    }
+                    
                     return Ok(());
                 }
                 Err(e) => {

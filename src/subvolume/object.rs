@@ -12,7 +12,7 @@ use std::{
 use gtk::{glib, subclass::prelude::*};
 use uuid::Uuid;
 
-use crate::subvolume::Subvolume;
+use crate::subvolume::{Subvolume, SnapshotMetadata};
 
 mod imp {
     use glib::{ParamSpec, Value, WeakRef};
@@ -155,6 +155,24 @@ impl GSubvolume {
             }),
             Attribute::Created => self.created().format("%c").unwrap().into(),
             Attribute::Uuid => self.uuid().to_string(),
+        }
+    }
+
+    /// Get snapshot metadata including hook execution information
+    pub fn snapshot_metadata(&self) -> Option<SnapshotMetadata> {
+        if let Some(mount_path) = self.mount_path() {
+            SnapshotMetadata::read(mount_path)
+        } else {
+            None
+        }
+    }
+
+    /// Check if this snapshot has hook execution information
+    pub fn has_hook_info(&self) -> bool {
+        if let Some(metadata) = self.snapshot_metadata() {
+            metadata.pre_snapshot_hook.executed || metadata.post_snapshot_hook.executed
+        } else {
+            false
         }
     }
 }

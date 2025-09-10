@@ -3,7 +3,7 @@ pub use list::SubvolList;
 mod object;
 pub use object::{Attribute, GSubvolume};
 mod snapshot_metadata;
-pub use snapshot_metadata::SnapshotMetadata;
+pub use snapshot_metadata::{SnapshotMetadata, HookExecutionInfo};
 
 use std::path::PathBuf;
 

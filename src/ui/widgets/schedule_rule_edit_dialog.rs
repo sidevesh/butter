@@ -312,6 +312,22 @@ impl ScheduleRuleEditDialog {
     }
 
     #[template_callback]
+    fn show_scripts(&self) {
+        self.imp().stack.set_visible_child_name("scripts");
+        self.imp()
+            .header_prefix_stack
+            .set_visible_child_name("back");
+    }
+
+    #[template_callback]
+    fn show_network_backup(&self) {
+        self.imp().stack.set_visible_child_name("network_backup");
+        self.imp()
+            .header_prefix_stack
+            .set_visible_child_name("back");
+    }
+
+    #[template_callback]
     fn on_add_subvolume_clicked(&self) {
         let imp = self.imp();
         if imp.subvol_path_entry.text().len() > 0 && imp.target_dir_entry.text().len() > 0 {

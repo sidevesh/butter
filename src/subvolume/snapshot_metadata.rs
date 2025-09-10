@@ -5,6 +5,34 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+use chrono::{DateTime, Utc};
+
+/// Hook execution result information
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct HookExecutionInfo {
+    /// Whether the hook was executed
+    pub executed: bool,
+    /// Exit code of the hook script
+    pub exit_code: Option<i32>,
+    /// Standard output from the hook script
+    pub stdout: String,
+    /// Standard error from the hook script
+    pub stderr: String,
+    /// Timestamp when the hook was executed
+    pub timestamp: Option<DateTime<Utc>>,
+}
+
+impl Default for HookExecutionInfo {
+    fn default() -> Self {
+        Self {
+            executed: false,
+            exit_code: None,
+            stdout: String::new(),
+            stderr: String::new(),
+            timestamp: None,
+        }
+    }
+}
 
 /// Butter specific metadata for snapshot
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -13,6 +41,12 @@ pub struct SnapshotMetadata {
     pub created_from: PathBuf,
     /// subvolume's UUID
     pub uuid: Uuid,
+    /// Pre-snapshot hook execution information
+    #[serde(default)]
+    pub pre_snapshot_hook: HookExecutionInfo,
+    /// Post-snapshot hook execution information
+    #[serde(default)]
+    pub post_snapshot_hook: HookExecutionInfo,
 }
 
 impl SnapshotMetadata {
