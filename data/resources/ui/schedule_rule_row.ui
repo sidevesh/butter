@@ -4,6 +4,35 @@
     <property name="activatable">True</property>
 
     <child type="suffix">
+      <object class="GtkMenuButton" id="menu_button">
+        <property name="icon-name">view-more-symbolic</property>
+        <property name="valign">center</property>
+        <property name="tooltip-text">More options</property>
+        <property name="popover">options_popover</property>
+        <style>
+          <class name="flat"/>
+        </style>
+      </object>
+    </child>
+
+    <object class="GtkPopoverMenu" id="options_popover">
+      <property name="menu-model">options_menu</property>
+    </object>
+
+    <menu id="options_menu">
+      <section>
+        <item>
+          <attribute name="label">Run immediately</attribute>
+          <attribute name="action">row.run-now</attribute>
+        </item>
+        <item>
+          <attribute name="label">Delete</attribute>
+          <attribute name="action">row.delete</attribute>
+        </item>
+      </section>
+    </menu>
+
+    <child type="suffix">
       <object class="GtkSwitch" id="switch">
         <property name="valign">center</property>
       </object>

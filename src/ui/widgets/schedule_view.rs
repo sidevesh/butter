@@ -2,7 +2,7 @@ use adw::prelude::*;
 use adw::subclass::prelude::*;
 use gtk::{glib, CompositeTemplate};
 
-use crate::{rule::GRule, ui::store::Store};
+use crate::{rule::GRule, ui::{prelude::*, store::Store}};
 
 use super::{ScheduleRuleEditDialog, ScheduleRuleRow};
 
@@ -79,6 +79,14 @@ mod imp {
                         glib::Propagation::Stop
                     }));
 
+                    row.connect_run_action(glib::clone!(@weak obj => move |row| {
+                        obj.show_run_confirmation(row.imp().rule.get().unwrap());
+                    }));
+
+                    row.connect_delete_action(glib::clone!(@weak obj => move |row| {
+                        obj.show_delete_confirmation(row.imp().rule.get().unwrap());
+                    }));
+
                     row.upcast()
                 }),
             );
@@ -110,5 +118,60 @@ impl ScheduleView {
     #[template_callback]
     pub fn on_add_button_clicked(&self) {
         self.show_edit_dialog(None);
+    }
+
+    pub fn show_run_confirmation(&self, rule: &GRule) {
+        let win = self.root().and_then(|w| w.downcast::<gtk::Window>().ok());
+        let dialog = adw::MessageDialog::builder()
+            .transient_for(win.as_ref().unwrap())
+            .heading("Run Schedule Now")
+            .body(&format!("Are you sure you want to run the schedule '{}' immediately?", rule.name()))
+            .build();
+        
+        dialog.add_response("cancel", "Cancel");
+        dialog.add_response("run", "Run Now");
+        dialog.set_response_appearance("run", adw::ResponseAppearance::Suggested);
+        dialog.set_default_response(Some("run"));
+        dialog.set_close_response("cancel");
+
+        dialog.connect_response(None, glib::clone!(@weak self as obj, @weak rule => move |_, response| {
+            if response == "run" {
+                let store = obj.imp().store.get().unwrap();
+                if let Err(error) = store.run_rule_now(rule.inner()) {
+                    obj.alert(&error.to_string());
+                } else {
+                    // Show success message
+                    obj.alert("Schedule executed successfully");
+                }
+            }
+        }));
+
+        dialog.set_visible(true);
+    }
+
+    pub fn show_delete_confirmation(&self, rule: &GRule) {
+        let win = self.root().and_then(|w| w.downcast::<gtk::Window>().ok());
+        let dialog = adw::MessageDialog::builder()
+            .transient_for(win.as_ref().unwrap())
+            .heading("Delete Schedule")
+            .body(&format!("Are you sure you want to delete the schedule '{}'? This action cannot be undone.", rule.name()))
+            .build();
+        
+        dialog.add_response("cancel", "Cancel");
+        dialog.add_response("delete", "Delete");
+        dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+        dialog.set_default_response(Some("cancel"));
+        dialog.set_close_response("cancel");
+
+        dialog.connect_response(None, glib::clone!(@weak self as obj, @weak rule => move |_, response| {
+            if response == "delete" {
+                let store = obj.imp().store.get().unwrap();
+                if let Err(error) = store.delete_rule(rule.inner()) {
+                    obj.alert(&error.to_string());
+                }
+            }
+        }));
+
+        dialog.set_visible(true);
     }
 }

@@ -2,6 +2,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use gtk::{gio, glib, subclass::prelude::*};
+use gtk::prelude::{ListModelExt, Cast};
+use gtk::glib::clone::Downgrade;
 use uuid::Uuid;
 
 use crate::daemon::proxy::Butter1ProxyBlocking;
@@ -24,6 +26,7 @@ mod imp {
         pub filesystems: gio::ListStore,
         pub cur_fs: RefCell<Option<GFilesystem>>,
         pub rules: gio::ListStore,
+        pub refresh_timer: RefCell<Option<glib::SourceId>>,
     }
 
     impl Default for Store {
@@ -34,6 +37,7 @@ mod imp {
                 filesystems: gio::ListStore::new::<GFilesystem>(),
                 cur_fs: Default::default(),
                 rules: gio::ListStore::new::<GRule>(),
+                refresh_timer: RefCell::new(None),
             }
         }
     }
@@ -44,7 +48,14 @@ mod imp {
         type Type = super::Store;
     }
 
-    impl ObjectImpl for Store {}
+    impl ObjectImpl for Store {
+        fn dispose(&self) {
+            // Stop the refresh timer when the store is being disposed
+            if let Some(timer_id) = self.refresh_timer.take() {
+                timer_id.remove();
+            }
+        }
+    }
 }
 
 glib::wrapper! {
@@ -61,6 +72,7 @@ impl Store {
         ret.refresh_filesystems();
         ret.refresh_subvolumes()?;
         ret.refresh_rules()?;
+        ret.start_auto_refresh();
         Ok(ret)
     }
 
@@ -75,26 +87,45 @@ impl Store {
 
     pub fn refresh_subvolumes(&self) -> anyhow::Result<()> {
         if let Some(cur_fs) = self.imp().cur_fs.borrow().as_ref() {
-            let subvols = self.butterd()?.list_subvolumes(cur_fs.data())?;
-            let subvols = {
-                let mut map: HashMap<Uuid, GSubvolume> = HashMap::with_capacity(subvols.len());
-                for subvol in subvols {
+            let new_subvols = self.butterd()?.list_subvolumes(cur_fs.data())?;
+            let new_subvols = {
+                let mut map: HashMap<Uuid, GSubvolume> = HashMap::with_capacity(new_subvols.len());
+                for subvol in new_subvols {
                     map.insert(subvol.uuid, GSubvolume::new(subvol));
                 }
                 map
             };
 
             // populate parent now
-            for (_, subvol) in &subvols {
+            for (_, subvol) in &new_subvols {
                 if let Some(uuid) = subvol.parent_uuid() {
-                    subvol.set_parent(subvols.get(&uuid));
+                    subvol.set_parent(new_subvols.get(&uuid));
                 }
             }
 
             let model = self.model();
-            model.clear();
-            for (_, subvol) in subvols {
-                model.insert(subvol);
+            
+            // Get current subvolumes to compare
+            let current_uuids: std::collections::HashSet<Uuid> = {
+                let mut uuids = std::collections::HashSet::new();
+                for i in 0..model.n_items() {
+                    if let Some(item) = model.item(i) {
+                        if let Ok(subvol) = item.downcast::<GSubvolume>() {
+                            uuids.insert(subvol.uuid());
+                        }
+                    }
+                }
+                uuids
+            };
+            
+            let new_uuids: std::collections::HashSet<Uuid> = new_subvols.keys().cloned().collect();
+            
+            // Only update if there are actual changes (additions or removals)
+            if current_uuids != new_uuids {
+                model.clear();
+                for (_, subvol) in new_subvols {
+                    model.insert(subvol);
+                }
             }
         }
         Ok(())
@@ -203,5 +234,34 @@ impl Store {
         self.butterd()?.update_rule(prev, next)?;
         self.refresh_rules()?;
         Ok(())
+    }
+
+    pub fn run_rule_now(&self, rule: &Rule) -> anyhow::Result<()> {
+        self.butterd()?.run_rule_now(rule)?;
+        Ok(())
+    }
+
+    /// Start auto-refresh timer that updates subvolumes every second
+    pub fn start_auto_refresh(&self) {
+        let store_weak = self.downgrade();
+        let timer_id = glib::timeout_add_seconds_local(1, move || {
+            if let Some(store) = store_weak.upgrade() {
+                // Silently refresh subvolumes - don't propagate errors to avoid disrupting the UI
+                let _ = store.refresh_subvolumes();
+                glib::ControlFlow::Continue
+            } else {
+                glib::ControlFlow::Break
+            }
+        });
+        
+        // Store the timer ID so we can cancel it later
+        self.imp().refresh_timer.replace(Some(timer_id));
+    }
+
+    /// Stop the auto-refresh timer
+    pub fn stop_auto_refresh(&self) {
+        if let Some(timer_id) = self.imp().refresh_timer.take() {
+            timer_id.remove();
+        }
     }
 }

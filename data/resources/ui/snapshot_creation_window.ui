@@ -96,7 +96,7 @@
 
             <child>
               <object class="GtkLabel">
-                <property name="label" translatable="yes">Readonly</property>
+                <property name="label" translatable="yes">Read Only</property>
                 <property name="halign">end</property>
                 <layout>
                   <property name="column">0</property>

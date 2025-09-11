@@ -1,5 +1,7 @@
 use gtk::glib;
 use std::path::PathBuf;
+use std::str::FromStr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use crate::config;
 use crate::rule::{GRule, RuleSubvolume};
@@ -42,29 +44,27 @@ mod imp {
         #[template_child]
         pub yearly_cell: TemplateChild<gtk::Adjustment>,
         #[template_child]
-        pub pre_snapshot_entry: TemplateChild<gtk::Entry>,
+        pub pre_snapshot_entry: TemplateChild<adw::EntryRow>,
         #[template_child]
-        pub post_snapshot_entry: TemplateChild<gtk::Entry>,
+        pub post_snapshot_entry: TemplateChild<adw::EntryRow>,
         #[template_child]
-        pub pre_prune_entry: TemplateChild<gtk::Entry>,
+        pub pre_prune_entry: TemplateChild<adw::EntryRow>,
         #[template_child]
-        pub post_prune_entry: TemplateChild<gtk::Entry>,
+        pub post_prune_entry: TemplateChild<adw::EntryRow>,
         #[template_child]
         pub snapshot_on_battery_switch: TemplateChild<gtk::Switch>,
         #[template_child]
         pub prune_on_battery_switch: TemplateChild<gtk::Switch>,
         #[template_child]
-        pub smb_server: TemplateChild<gtk::Entry>,
+        pub smb_server: TemplateChild<adw::EntryRow>,
         #[template_child]
-        pub smb_share: TemplateChild<gtk::Entry>,
+        pub smb_share: TemplateChild<adw::EntryRow>,
         #[template_child]
-        pub smb_location: TemplateChild<gtk::Entry>,
+        pub smb_location: TemplateChild<adw::EntryRow>,
         #[template_child]
-        pub smb_username: TemplateChild<gtk::Entry>,
+        pub smb_username: TemplateChild<adw::EntryRow>,
         #[template_child]
-        pub smb_password: TemplateChild<gtk::Entry>,
-        #[template_child]
-        pub remove_group: TemplateChild<adw::PreferencesGroup>,
+        pub smb_password: TemplateChild<adw::PasswordEntryRow>,
         #[template_child]
         pub stack: TemplateChild<gtk::Stack>,
         #[template_child]
@@ -174,12 +174,12 @@ mod imp {
             if self.is_new() {
                 self.save_button.set_label(&gettext("Create"));
                 obj.set_title(Some(&gettext("New Rule")));
-                self.remove_group.set_visible(false);
             } else {
                 self.save_button.set_label(&gettext("Apply"));
                 obj.set_title(Some(&gettext("Edit Rule")));
             }
             obj.reload_subvolume_list();
+            obj.setup_validation();
         }
     }
     impl WidgetImpl for ScheduleRuleEditDialog {}
@@ -200,6 +200,111 @@ impl ScheduleRuleEditDialog {
             .property("store", store)
             .property("original", rule)
             .build()
+    }
+
+    fn setup_validation(&self) {
+        let imp = self.imp();
+        
+        // Connect to text change events for real-time validation feedback
+        let dialog_weak = self.downgrade();
+        
+        imp.smb_server.connect_changed(move |_| {
+            if let Some(dialog) = dialog_weak.upgrade() {
+                dialog.update_save_button_sensitivity();
+            }
+        });
+        
+        imp.smb_share.connect_changed(glib::clone!(@weak self as dialog => move |_| {
+            dialog.update_save_button_sensitivity();
+        }));
+        
+        imp.smb_location.connect_changed(glib::clone!(@weak self as dialog => move |_| {
+            dialog.update_save_button_sensitivity();
+        }));
+        
+        imp.smb_username.connect_changed(glib::clone!(@weak self as dialog => move |_| {
+            dialog.update_save_button_sensitivity();
+        }));
+        
+        imp.smb_password.connect_changed(glib::clone!(@weak self as dialog => move |_| {
+            dialog.update_save_button_sensitivity();
+        }));
+        
+        imp.name_entry.connect_changed(glib::clone!(@weak self as dialog => move |_| {
+            dialog.update_save_button_sensitivity();
+        }));
+        
+        // Initial check
+        self.update_save_button_sensitivity();
+    }
+    
+    fn update_save_button_sensitivity(&self) {
+        let imp = self.imp();
+        let is_valid = self.validate_form().is_none();
+        imp.save_button.set_sensitive(is_valid);
+        
+        // Update visual feedback for individual fields
+        self.update_field_validation_styles();
+    }
+    
+    fn update_field_validation_styles(&self) {
+        let imp = self.imp();
+        
+        // Reset all styles first
+        imp.smb_server.remove_css_class("error");
+        imp.smb_share.remove_css_class("error");
+        imp.smb_location.remove_css_class("error");
+        imp.smb_username.remove_css_class("error");
+        imp.smb_password.remove_css_class("error");
+        imp.name_entry.remove_css_class("error");
+        
+        // Get all SMB field values
+        let smb_server = imp.smb_server.text();
+        let smb_share = imp.smb_share.text();
+        let smb_location = imp.smb_location.text();
+        let smb_username = imp.smb_username.text();
+        let smb_password = imp.smb_password.text();
+        
+        let any_smb_filled = !smb_server.is_empty() || !smb_share.is_empty() || 
+                            !smb_location.is_empty() || !smb_username.is_empty() || 
+                            !smb_password.is_empty();
+        
+        // Check individual field validations
+        if !smb_server.is_empty() && !Self::is_valid_address(&smb_server) {
+            imp.smb_server.add_css_class("error");
+        }
+        
+        if !smb_share.is_empty() && !Self::is_valid_smb_share_name(&smb_share) {
+            imp.smb_share.add_css_class("error");
+        }
+        
+        if !smb_location.is_empty() && !Self::is_valid_absolute_path(&smb_location) {
+            imp.smb_location.add_css_class("error");
+        }
+        
+        // Check required field validation for SMB
+        if any_smb_filled && smb_server.is_empty() {
+            imp.smb_server.add_css_class("error");
+        }
+        
+        if any_smb_filled && smb_share.is_empty() {
+            imp.smb_share.add_css_class("error");
+        }
+        
+        if any_smb_filled && smb_location.is_empty() {
+            imp.smb_location.add_css_class("error");
+        }
+        
+        // Username/Password validation
+        if smb_username.is_empty() && !smb_password.is_empty() {
+            imp.smb_username.add_css_class("error");
+            imp.smb_password.add_css_class("error");
+        }
+        
+        let name = imp.name_entry.text();
+        if name.is_empty() || name.contains('/') {
+            imp.name_entry.add_css_class("error");
+        }
     }
 
     fn reload_subvolume_list(&self) {
@@ -229,6 +334,113 @@ impl ScheduleRuleEditDialog {
         }
     }
 
+    /// Validate if a string is a valid IP address or hostname
+    fn is_valid_address(address: &str) -> bool {
+        if address.is_empty() {
+            return true; // Allow empty addresses
+        }
+        
+        // Check if it's a valid IP address
+        if IpAddr::from_str(address).is_ok() {
+            return true;
+        }
+        
+        // Check if it's a valid hostname
+        Self::is_valid_hostname(address)
+    }
+    
+    /// Validate if a string is a valid hostname
+    fn is_valid_hostname(hostname: &str) -> bool {
+        // Hostname should not contain protocol schemes
+        if hostname.contains("://") {
+            return false;
+        }
+        
+        // Check length constraints
+        if hostname.len() > 253 {
+            return false;
+        }
+        
+        // Split into labels and validate each
+        let labels: Vec<&str> = hostname.split('.').collect();
+        
+        for label in labels {
+            // Each label must be 1-63 characters
+            if label.is_empty() || label.len() > 63 {
+                return false;
+            }
+            
+            // Must start and end with alphanumeric
+            if !label.chars().next().unwrap_or(' ').is_alphanumeric() ||
+               !label.chars().last().unwrap_or(' ').is_alphanumeric() {
+                return false;
+            }
+            
+            // Can only contain alphanumeric and hyphens
+            if !label.chars().all(|c| c.is_alphanumeric() || c == '-') {
+                return false;
+            }
+        }
+        
+        true
+    }
+    
+    /// Validate if a string is a valid SMB share name
+    fn is_valid_smb_share_name(share_name: &str) -> bool {
+        if share_name.is_empty() {
+            return true; // Allow empty share names
+        }
+        
+        // SMB share names cannot contain certain characters
+        let invalid_chars = ['/', '\\', ':', '*', '?', '"', '<', '>', '|'];
+        !share_name.chars().any(|c| invalid_chars.contains(&c))
+            && !share_name.starts_with('.')
+            && share_name.len() <= 80 // Reasonable length limit
+    }
+    
+    /// Validate if a string is a valid absolute path
+    fn is_valid_absolute_path(path: &str) -> bool {
+        if path.is_empty() {
+            return true; // Allow empty paths
+        }
+        
+        // Must start with '/'
+        if !path.starts_with('/') {
+            return false;
+        }
+        
+        // Cannot contain double slashes
+        if path.contains("//") {
+            return false;
+        }
+        
+        // Cannot end with '/' unless it's the root path
+        if path.len() > 1 && path.ends_with('/') {
+            return false;
+        }
+        
+        // Cannot contain null bytes or other invalid characters
+        if path.contains('\0') {
+            return false;
+        }
+        
+        // Check for invalid path components
+        let components: Vec<&str> = path.split('/').collect();
+        for (i, component) in components.iter().enumerate() {
+            // First component can be empty for absolute paths (due to leading '/')
+            // Other components should not be empty
+            if component.is_empty() && i != 0 {
+                return false;
+            }
+            // Don't allow . or .. in absolute paths
+            if *component == "." || *component == ".." {
+                return false;
+            }
+        }
+        
+        true
+    }
+
     /// Return human readable error hint for invalid form.
     fn validate_form(&self) -> Option<&str> {
         let imp = self.imp();
@@ -239,6 +451,62 @@ impl ScheduleRuleEditDialog {
         if name.contains('/') {
             return Some("Name cannot contain '/'.");
         }
+        
+        // Validate SMB server address
+        let smb_server = imp.smb_server.text();
+        if !smb_server.is_empty() && !Self::is_valid_address(&smb_server) {
+            return Some("SMB server address is invalid. Do not include protocol (like smb://) and use a valid IP address or hostname.");
+        }
+        
+        // Validate SMB share name
+        let smb_share = imp.smb_share.text();
+        if !smb_share.is_empty() && !Self::is_valid_smb_share_name(&smb_share) {
+            return Some("SMB share name is invalid. Share names cannot contain: / \\ : * ? \" < > | and cannot start with a dot.");
+        }
+        
+        // Validate SMB location path
+        let smb_location = imp.smb_location.text();
+        if !smb_location.is_empty() && !Self::is_valid_absolute_path(&smb_location) {
+            return Some("SMB location must be a valid absolute path starting with '/'.");
+        }
+        
+        // Validate SMB configuration completeness
+        let smb_username = imp.smb_username.text();
+        let smb_password = imp.smb_password.text();
+        
+        let smb_fields_filled = [
+            !smb_server.is_empty(),
+            !smb_share.is_empty(),
+            !smb_location.is_empty(),
+            !smb_username.is_empty(),
+            !smb_password.is_empty(),
+        ];
+        
+        let any_smb_filled = smb_fields_filled.iter().any(|&x| x);
+        
+        // If any SMB field is filled, SMB server is required
+        if any_smb_filled && smb_server.is_empty() {
+            return Some("SMB server address is required when using network backup.");
+        }
+        
+        // If any SMB field is filled, SMB share is required
+        if any_smb_filled && smb_share.is_empty() {
+            return Some("SMB share name is required when using network backup.");
+        }
+        
+        // If any SMB field is filled, SMB location is required
+        if any_smb_filled && smb_location.is_empty() {
+            return Some("SMB location is required when using network backup.");
+        }
+        
+        // Username/Password validation:
+        // - Empty username is allowed only if password is also empty
+        // - Non-empty username can have empty or non-empty password
+        // - Empty username with non-empty password is not allowed
+        if smb_username.is_empty() && !smb_password.is_empty() {
+            return Some("Username cannot be empty when password is provided.");
+        }
+        
         return None;
     }
 
@@ -282,15 +550,6 @@ impl ScheduleRuleEditDialog {
         };
         if let Err(e) = res {
             self.alert(&e.to_string());
-        }
-        self.close();
-    }
-
-    #[template_callback]
-    fn on_remove_button_clicked(&self) {
-        let imp = self.imp();
-        if let Some(grule) = imp.original.get() {
-            imp.store.get().unwrap().delete_rule(grule.inner()).unwrap();
         }
         self.close();
     }

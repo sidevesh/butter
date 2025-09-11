@@ -129,7 +129,7 @@ impl Service<'static> {
             fs::create_dir_all(dest_parent).context("failed to create target parent")?;
         }
 
-        btrfs::create_butter_snapshot(&src_mnt, &dst_mnt, readonly)
+        btrfs::create_butter_snapshot(&src_mnt, &dst_mnt, readonly, None)
             .context("failed to create snapshot")?;
 
         let info = libbtrfsutil::subvolume_info(&dst_mnt).context("failed to get snapshot info")?;
@@ -268,6 +268,25 @@ impl Service<'static> {
         self.check_authorization(&hdr, SCHEDULE_AID).await?;
         let rule = RuleJson::from(rule);
         write_as_json(&rule.path, &rule).context("failed to write")?;
+        Ok(())
+    }
+
+    async fn run_rule_now(
+        &self,
+        #[zbus(header)] hdr: MessageHeader<'_>,
+        rule: Rule,
+    ) -> Result<(), Error> {
+        self.check_authorization(&hdr, SCHEDULE_AID).await?;
+        
+        // Debug logging
+        eprintln!("DEBUG: run_rule_now called for rule: {}", rule.path.display());
+        eprintln!("DEBUG: rule has {} subvolumes", rule.subvolumes.len());
+        
+        // Execute the rule's snapshot directly with force_run=true to skip power checks
+        rule.snapshot_with_options(true);
+        
+        eprintln!("DEBUG: snapshot_with_options completed");
+        
         Ok(())
     }
 }

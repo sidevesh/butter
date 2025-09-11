@@ -17,10 +17,6 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "X-Generator: Poedit 3.3.2\n"
 
-#: data/resources/ui/app_header_bar.ui:76
-msgid "Preferences"
-msgstr "விருப்பங்கள்"
-
 #: data/resources/ui/app_header_bar.ui:80
 msgid "About Butter"
 msgstr "பட்டர் பற்றி"
@@ -126,7 +122,7 @@ msgid "Snapshot Location"
 msgstr "ஸ்னாப்ஷாட் இடம்"
 
 #: data/resources/ui/snapshot_creation_window.ui:99
-msgid "Readonly"
+msgid "Read Only"
 msgstr "படிக்க மட்டும்"
 
 #: data/resources/ui/snapshot_rename_popover.ui:12

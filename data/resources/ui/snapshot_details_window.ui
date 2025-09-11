@@ -1,10 +1,18 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <interface>
   <template class="SnapshotDetailsWindow" parent="GtkWindow">
-    <property name="title" translatable="yes">Snapshot Details</property>
+    <property name="title" translatable="yes">Snapshot Info</property>
     <property name="default-width">600</property>
     <property name="default-height">700</property>
     <property name="modal">true</property>
+    <child type="titlebar">
+      <object class="GtkHeaderBar">
+        <property name="show-title-buttons">true</property>
+        <style>
+          <class name="flat"/>
+        </style>
+      </object>
+    </child>
     <child>
       <object class="GtkScrolledWindow">
         <property name="hscrollbar-policy">never</property>
@@ -20,7 +28,7 @@
             <!-- Basic Information Section -->
             <child>
               <object class="AdwPreferencesGroup">
-                <property name="title" translatable="yes">Snapshot Information</property>
+                <property name="title" translatable="yes">General</property>
                 <child>
                   <object class="AdwActionRow">
                     <property name="title" translatable="yes">Name</property>
@@ -34,11 +42,15 @@
                 <child>
                   <object class="AdwActionRow">
                     <property name="title" translatable="yes">Path</property>
+                    <property name="subtitle-selectable">true</property>
                     <child type="suffix">
                       <object class="GtkLabel" id="snapshot_path_label">
                         <property name="selectable">true</property>
                         <property name="wrap">true</property>
                         <property name="wrap-mode">word-char</property>
+                        <property name="max-width-chars">50</property>
+                        <property name="width-chars">30</property>
+                        <property name="xalign">1</property>
                       </object>
                     </child>
                   </object>
@@ -61,6 +73,9 @@
                         <property name="selectable">true</property>
                         <property name="wrap">true</property>
                         <property name="wrap-mode">word-char</property>
+                        <property name="max-width-chars">50</property>
+                        <property name="width-chars">30</property>
+                        <property name="xalign">1</property>
                       </object>
                     </child>
                   </object>
@@ -78,75 +93,84 @@
               </object>
             </child>
 
-            <!-- Pre-Snapshot Hook Section -->
+            <!-- Hook Sections Container -->
             <child>
-              <object class="GtkBox" id="pre_hook_section">
+              <object class="GtkBox" id="hooks_container">
                 <property name="orientation">vertical</property>
+                <property name="spacing">12</property>
+                
+                <!-- Pre-Snapshot Hook Section -->
                 <child>
-                  <object class="AdwPreferencesGroup">
-                    <property name="title" translatable="yes">Pre-Snapshot Hook</property>
+                  <object class="GtkBox" id="pre_hook_section">
+                    <property name="orientation">vertical</property>
+                    <property name="visible">false</property>
                     <child>
-                      <object class="AdwActionRow">
-                        <property name="title" translatable="yes">Executed</property>
-                        <child type="suffix">
-                          <object class="GtkLabel" id="pre_hook_executed_label">
-                            <property name="selectable">true</property>
-                          </object>
-                        </child>
-                      </object>
-                    </child>
-                    <child>
-                      <object class="AdwActionRow">
-                        <property name="title" translatable="yes">Exit Code</property>
-                        <child type="suffix">
-                          <object class="GtkLabel" id="pre_hook_exit_code_label">
-                            <property name="selectable">true</property>
-                          </object>
-                        </child>
-                      </object>
-                    </child>
-                    <child>
-                      <object class="AdwActionRow">
-                        <property name="title" translatable="yes">Timestamp</property>
-                        <child type="suffix">
-                          <object class="GtkLabel" id="pre_hook_timestamp_label">
-                            <property name="selectable">true</property>
-                          </object>
-                        </child>
-                      </object>
-                    </child>
-                    <child>
-                      <object class="AdwExpanderRow">
-                        <property name="title" translatable="yes">Standard Output</property>
+                      <object class="AdwPreferencesGroup">
+                        <property name="title" translatable="yes">Pre-Snapshot Hook</property>
                         <child>
-                          <object class="GtkScrolledWindow">
-                            <property name="height-request">100</property>
-                            <property name="hscrollbar-policy">automatic</property>
-                            <property name="vscrollbar-policy">automatic</property>
-                            <child>
-                              <object class="GtkTextView" id="pre_hook_stdout_textview">
-                                <property name="editable">false</property>
-                                <property name="monospace">true</property>
-                                <property name="wrap-mode">word-char</property>
+                          <object class="AdwActionRow">
+                            <property name="title" translatable="yes">Executed</property>
+                            <child type="suffix">
+                              <object class="GtkLabel" id="pre_hook_executed_label">
+                                <property name="selectable">true</property>
                               </object>
                             </child>
                           </object>
                         </child>
-                      </object>
-                    </child>
-                    <child>
-                      <object class="AdwExpanderRow">
-                        <property name="title" translatable="yes">Standard Error</property>
                         <child>
-                          <object class="GtkScrolledWindow">
-                            <property name="height-request">100</property>
-                            <property name="hscrollbar-policy">automatic</property>
-                            <property name="vscrollbar-policy">automatic</property>
+                          <object class="AdwExpanderRow">
+                            <property name="title" translatable="yes">Standard Output</property>
                             <child>
-                              <object class="GtkTextView" id="pre_hook_stderr_textview">
-                                <property name="editable">false</property>
-                                <property name="monospace">true</property>
-                                <property name="wrap-mode">word-char</property>
+                              <object class="GtkScrolledWindow">
+                                <property name="height-request">100</property>
+                                <property name="hscrollbar-policy">automatic</property>
+                                <property name="vscrollbar-policy">automatic</property>
+                                <child>
+                                  <object class="GtkTextView" id="pre_hook_stdout_textview">
+                                    <property name="editable">false</property>
+                                    <property name="monospace">true</property>
+                                    <property name="wrap-mode">word-char</property>
+                                  </object>
+                                </child>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+                        <child>
+                          <object class="AdwExpanderRow">
+                            <property name="title" translatable="yes">Standard Error</property>
+                            <child>
+                              <object class="GtkScrolledWindow">
+                                <property name="height-request">100</property>
+                                <property name="hscrollbar-policy">automatic</property>
+                                <property name="vscrollbar-policy">automatic</property>
+                                <child>
+                                  <object class="GtkTextView" id="pre_hook_stderr_textview">
+                                    <property name="editable">false</property>
+                                    <property name="monospace">true</property>
+                                    <property name="wrap-mode">word-char</property>
+                                  </object>
+                                </child>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+                        <child>
+                          <object class="AdwActionRow">
+                            <property name="title" translatable="yes">Exit Code</property>
+                            <child type="suffix">
+                              <object class="GtkLabel" id="pre_hook_exit_code_label">
+                                <property name="selectable">true</property>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+                        <child>
+                          <object class="AdwActionRow">
+                            <property name="title" translatable="yes">Timestamp</property>
+                            <child type="suffix">
+                              <object class="GtkLabel" id="pre_hook_timestamp_label">
+                                <property name="selectable">true</property>
                               </object>
                             </child>
                           </object>
@@ -155,82 +179,99 @@
                     </child>
                   </object>
                 </child>
-              </object>
-            </child>
 
-            <!-- Post-Snapshot Hook Section -->
-            <child>
-              <object class="GtkBox" id="post_hook_section">
-                <property name="orientation">vertical</property>
+                <!-- Post-Snapshot Hook Section -->
                 <child>
-                  <object class="AdwPreferencesGroup">
-                    <property name="title" translatable="yes">Post-Snapshot Hook</property>
+                  <object class="GtkBox" id="post_hook_section">
+                    <property name="orientation">vertical</property>
+                    <property name="visible">false</property>
                     <child>
-                      <object class="AdwActionRow">
-                        <property name="title" translatable="yes">Executed</property>
-                        <child type="suffix">
-                          <object class="GtkLabel" id="post_hook_executed_label">
-                            <property name="selectable">true</property>
-                          </object>
-                        </child>
-                      </object>
-                    </child>
-                    <child>
-                      <object class="AdwActionRow">
-                        <property name="title" translatable="yes">Exit Code</property>
-                        <child type="suffix">
-                          <object class="GtkLabel" id="post_hook_exit_code_label">
-                            <property name="selectable">true</property>
-                          </object>
-                        </child>
-                      </object>
-                    </child>
-                    <child>
-                      <object class="AdwActionRow">
-                        <property name="title" translatable="yes">Timestamp</property>
-                        <child type="suffix">
-                          <object class="GtkLabel" id="post_hook_timestamp_label">
-                            <property name="selectable">true</property>
-                          </object>
-                        </child>
-                      </object>
-                    </child>
-                    <child>
-                      <object class="AdwExpanderRow">
-                        <property name="title" translatable="yes">Standard Output</property>
+                      <object class="AdwPreferencesGroup">
+                        <property name="title" translatable="yes">Post-Snapshot Hook</property>
                         <child>
-                          <object class="GtkScrolledWindow">
-                            <property name="height-request">100</property>
-                            <property name="hscrollbar-policy">automatic</property>
-                            <property name="vscrollbar-policy">automatic</property>
+                          <object class="AdwActionRow">
+                            <property name="title" translatable="yes">Executed</property>
+                            <child type="suffix">
+                              <object class="GtkLabel" id="post_hook_executed_label">
+                                <property name="selectable">true</property>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+                        <child>
+                          <object class="AdwExpanderRow">
+                            <property name="title" translatable="yes">Standard Output</property>
                             <child>
-                              <object class="GtkTextView" id="post_hook_stdout_textview">
-                                <property name="editable">false</property>
-                                <property name="monospace">true</property>
-                                <property name="wrap-mode">word-char</property>
+                              <object class="GtkScrolledWindow">
+                                <property name="height-request">100</property>
+                                <property name="hscrollbar-policy">automatic</property>
+                                <property name="vscrollbar-policy">automatic</property>
+                                <child>
+                                  <object class="GtkTextView" id="post_hook_stdout_textview">
+                                    <property name="editable">false</property>
+                                    <property name="monospace">true</property>
+                                    <property name="wrap-mode">word-char</property>
+                                  </object>
+                                </child>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+                        <child>
+                          <object class="AdwExpanderRow">
+                            <property name="title" translatable="yes">Standard Error</property>
+                            <child>
+                              <object class="GtkScrolledWindow">
+                                <property name="height-request">100</property>
+                                <property name="hscrollbar-policy">automatic</property>
+                                <property name="vscrollbar-policy">automatic</property>
+                                <child>
+                                  <object class="GtkTextView" id="post_hook_stderr_textview">
+                                    <property name="editable">false</property>
+                                    <property name="monospace">true</property>
+                                    <property name="wrap-mode">word-char</property>
+                                  </object>
+                                </child>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+                        <child>
+                          <object class="AdwActionRow">
+                            <property name="title" translatable="yes">Exit Code</property>
+                            <child type="suffix">
+                              <object class="GtkLabel" id="post_hook_exit_code_label">
+                                <property name="selectable">true</property>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+                        <child>
+                          <object class="AdwActionRow">
+                            <property name="title" translatable="yes">Timestamp</property>
+                            <child type="suffix">
+                              <object class="GtkLabel" id="post_hook_timestamp_label">
+                                <property name="selectable">true</property>
                               </object>
                             </child>
                           </object>
                         </child>
                       </object>
                     </child>
+                  </object>
+                </child>
+
+                <!-- No Hooks Section (shown when there are no pre/post snapshot scripts) -->
+                <child>
+                  <object class="AdwPreferencesGroup" id="no_hooks_section">
+                    <property name="visible">false</property>
                     <child>
-                      <object class="AdwExpanderRow">
-                        <property name="title" translatable="yes">Standard Error</property>
-                        <child>
-                          <object class="GtkScrolledWindow">
-                            <property name="height-request">100</property>
-                            <property name="hscrollbar-policy">automatic</property>
-                            <property name="vscrollbar-policy">automatic</property>
-                            <child>
-                              <object class="GtkTextView" id="post_hook_stderr_textview">
-                                <property name="editable">false</property>
-                                <property name="monospace">true</property>
-                                <property name="wrap-mode">word-char</property>
-                              </object>
-                            </child>
-                          </object>
-                        </child>
+                      <object class="AdwActionRow">
+                        <property name="title" translatable="yes">No pre or post snapshot scripts were executed</property>
+                        <property name="activatable">false</property>
+                        <style>
+                          <class name="dim-label"/>
+                        </style>
                       </object>
                     </child>
                   </object>

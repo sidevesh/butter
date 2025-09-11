@@ -53,6 +53,9 @@ mod imp {
         #[template_child]
         pub post_hook_stderr_textview: TemplateChild<gtk::TextView>,
 
+        #[template_child]
+        pub no_hooks_section: TemplateChild<adw::PreferencesGroup>,
+
         pub subvolume: OnceCell<WeakRef<GSubvolume>>,
     }
 
@@ -140,19 +143,30 @@ impl SnapshotDetailsWindow {
 
         // Get and display hook information
         if let Some(metadata) = subvolume.snapshot_metadata() {
-            self.setup_hook_info(&metadata);
+            let has_hooks = self.setup_hook_info(&metadata);
+            if has_hooks {
+                imp.no_hooks_section.set_visible(false);
+            } else {
+                imp.pre_hook_section.set_visible(false);
+                imp.post_hook_section.set_visible(false);
+                imp.no_hooks_section.set_visible(true);
+            }
         } else {
             imp.pre_hook_section.set_visible(false);
             imp.post_hook_section.set_visible(false);
+            imp.no_hooks_section.set_visible(true);
         }
     }
 
-    fn setup_hook_info(&self, metadata: &SnapshotMetadata) {
+    fn setup_hook_info(&self, metadata: &SnapshotMetadata) -> bool {
         let imp = self.imp();
+        let mut has_hooks = false;
 
         // Setup pre-hook information
         let pre_hook = &metadata.pre_snapshot_hook;
         if pre_hook.executed {
+            has_hooks = true;
+            imp.pre_hook_section.set_visible(true);
             imp.pre_hook_executed_label.set_text(&gettext("Yes"));
             
             if let Some(exit_code) = pre_hook.exit_code {
@@ -179,14 +193,14 @@ impl SnapshotDetailsWindow {
             let stderr_buffer = imp.pre_hook_stderr_textview.buffer();
             stderr_buffer.set_text(&pre_hook.stderr);
         } else {
-            imp.pre_hook_executed_label.set_text(&gettext("No"));
-            imp.pre_hook_exit_code_label.set_text(&gettext("N/A"));
-            imp.pre_hook_timestamp_label.set_text(&gettext("N/A"));
+            imp.pre_hook_section.set_visible(false);
         }
 
         // Setup post-hook information
         let post_hook = &metadata.post_snapshot_hook;
         if post_hook.executed {
+            has_hooks = true;
+            imp.post_hook_section.set_visible(true);
             imp.post_hook_executed_label.set_text(&gettext("Yes"));
             
             if let Some(exit_code) = post_hook.exit_code {
@@ -213,9 +227,9 @@ impl SnapshotDetailsWindow {
             let stderr_buffer = imp.post_hook_stderr_textview.buffer();
             stderr_buffer.set_text(&post_hook.stderr);
         } else {
-            imp.post_hook_executed_label.set_text(&gettext("No"));
-            imp.post_hook_exit_code_label.set_text(&gettext("N/A"));
-            imp.post_hook_timestamp_label.set_text(&gettext("N/A"));
+            imp.post_hook_section.set_visible(false);
         }
+
+        has_hooks
     }
 }

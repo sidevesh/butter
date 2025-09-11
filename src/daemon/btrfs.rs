@@ -14,7 +14,7 @@ use std::{
 use nix::errno::Errno;
 use uuid::Uuid;
 
-use crate::{filesystem::Filesystem, subvolume::SnapshotMetadata, write_as_json};
+use crate::{filesystem::Filesystem, subvolume::{SnapshotMetadata, HookExecutionInfo}, write_as_json};
 
 use super::{
     ioctl::{self, BtrfsDevInfoArgs, BtrfsFsInfoArgs, BTRFS_LABEL_SIZE},
@@ -133,14 +133,24 @@ pub fn read_all_mounted_btrfs_fs() -> io::Result<Vec<Filesystem>> {
 }
 
 /// Create a regular snapshot, save butter specific metadata, conditionally make it read-only
-pub fn create_butter_snapshot(src_mnt: &Path, dst_mnt: &Path, readonly: bool) -> io::Result<()> {
+pub fn create_butter_snapshot(src_mnt: &Path, dst_mnt: &Path, readonly: bool, pre_hook_info: Option<HookExecutionInfo>) -> io::Result<()> {
+    eprintln!("DEBUG: create_butter_snapshot called with src={}, dst={}", src_mnt.display(), dst_mnt.display());
+    
     let src_subvol_path = libbtrfsutil::subvolume_path(src_mnt).or_else(|e| Err(e.os_error()))?;
+    eprintln!("DEBUG: src_subvol_path={}", src_subvol_path.display());
+    
     if let Some(dst_parent) = dst_mnt.parent() {
+        eprintln!("DEBUG: creating parent directory: {}", dst_parent.display());
         fs::create_dir_all(dst_parent)?;
     }
+    
+    eprintln!("DEBUG: about to call CreateSnapshotOptions::new().create()");
     libbtrfsutil::CreateSnapshotOptions::new()
         .create(src_mnt, dst_mnt)
-        .or_else(|e| Err(e.os_error()))?;
+        .or_else(|e| {
+            eprintln!("DEBUG: CreateSnapshotOptions failed with error: {:?}", e);
+            Err(e.os_error())
+        })?;
     let metadata_dir = dst_mnt.join(".butter");
     fs::create_dir_all(&metadata_dir)?;
 
@@ -149,11 +159,31 @@ pub fn create_butter_snapshot(src_mnt: &Path, dst_mnt: &Path, readonly: bool) ->
         uuid: libbtrfsutil::subvolume_info(dst_mnt)
             .or_else(|e| Err(e.os_error()))?
             .uuid(),
-        pre_snapshot_hook: Default::default(),
+        pre_snapshot_hook: pre_hook_info.unwrap_or_default(),
         post_snapshot_hook: Default::default(),
     };
     write_as_json(&metadata_dir.join("info.json"), &metadata)?;
 
     libbtrfsutil::set_subvolume_read_only(&dst_mnt, readonly).or_else(|e| Err(e.os_error()))?;
+    Ok(())
+}
+
+/// Update snapshot metadata with post-hook execution information
+pub fn update_snapshot_post_hook_metadata(dst_mnt: &Path, post_hook_info: HookExecutionInfo) -> io::Result<()> {
+    // Temporarily make snapshot writable
+    libbtrfsutil::set_subvolume_read_only(dst_mnt, false).or_else(|e| Err(e.os_error()))?;
+    
+    let metadata_dir = dst_mnt.join(".butter");
+    let metadata_path = metadata_dir.join("info.json");
+    
+    if let Ok(metadata_bytes) = fs::read(&metadata_path) {
+        if let Ok(mut metadata) = serde_json::from_slice::<SnapshotMetadata>(&metadata_bytes) {
+            metadata.post_snapshot_hook = post_hook_info;
+            write_as_json(&metadata_path, &metadata)?;
+        }
+    }
+    
+    // Make snapshot read-only again
+    libbtrfsutil::set_subvolume_read_only(dst_mnt, true).or_else(|e| Err(e.os_error()))?;
     Ok(())
 }

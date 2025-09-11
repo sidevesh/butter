@@ -16,10 +16,6 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
-#: data/resources/ui/app_header_bar.ui:76
-msgid "Preferences"
-msgstr "首选项"
-
 #: data/resources/ui/app_header_bar.ui:80
 msgid "About Butter"
 msgstr "关于 Butter"
@@ -125,7 +121,7 @@ msgid "Snapshot Location"
 msgstr "快照位置"
 
 #: data/resources/ui/snapshot_creation_window.ui:99
-msgid "Readonly"
+msgid "Read Only"
 msgstr "只读"
 
 #: data/resources/ui/snapshot_rename_popover.ui:12

@@ -26,4 +26,5 @@ trait Butter1 {
     fn update_rule(&self, prev: &Rule, next: &Rule) -> zbus::Result<()>;
     fn delete_rule(&self, rule: &Rule) -> zbus::Result<()>;
     fn create_rule(&self, rule: &Rule) -> zbus::Result<()>;
+    fn run_rule_now(&self, rule: &Rule) -> zbus::Result<()>;
 }

@@ -259,12 +259,12 @@ impl SnapshotView {
             view.open_snapshot(idx);
         }));
 
-        let show_details_action = gio::SimpleAction::new("show-details", None);
+        let show_details_action = gio::SimpleAction::new("show-info", None);
         show_details_action.connect_activate(glib::clone!(@weak self as view => move |_, _| {
             let selection_model = view.imp().column_view.get().model().unwrap();
             let selection = selection_model.selection();
             if selection.size() != 1 {
-                println!("show-details: selection size should be 1");
+                println!("show-info: selection size should be 1");
                 return;
             }
             let idx = selection.nth(0);

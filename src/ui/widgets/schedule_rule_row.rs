@@ -1,5 +1,7 @@
 use gtk::glib;
 use gtk::subclass::prelude::*;
+use gtk::gio;
+use gtk::prelude::*;
 
 use crate::rule::GRule;
 
@@ -8,6 +10,7 @@ mod imp {
     use adw::subclass::prelude::*;
     use adw::traits::PreferencesRowExt;
     use gtk::{
+        gio,
         glib::{self, ParamSpec, Value},
         prelude::*,
         CompositeTemplate, TemplateChild,
@@ -21,9 +24,12 @@ mod imp {
     #[properties(wrapper_type = super::ScheduleRuleRow)]
     pub struct ScheduleRuleRow {
         #[template_child]
+        pub menu_button: TemplateChild<gtk::MenuButton>,
+        #[template_child]
         pub switch: TemplateChild<gtk::Switch>,
         #[property(get, set, construct_only)]
         pub rule: OnceCell<GRule>,
+        pub actions: OnceCell<gio::SimpleActionGroup>,
     }
 
     #[glib::object_subclass]
@@ -59,6 +65,18 @@ mod imp {
             let obj = self.obj();
             obj.set_title(obj.rule().name().as_ref());
             self.switch.set_active(obj.rule().is_enabled());
+            
+            // Set up action group for menu actions
+            let actions = gio::SimpleActionGroup::new();
+            
+            let run_action = gio::SimpleAction::new("run-now", None);
+            let delete_action = gio::SimpleAction::new("delete", None);
+            
+            actions.add_action(&run_action);
+            actions.add_action(&delete_action);
+            
+            self.actions.set(actions.clone()).unwrap();
+            obj.insert_action_group("row", Some(&actions));
         }
     }
     impl WidgetImpl for ScheduleRuleRow {}
@@ -80,5 +98,41 @@ impl ScheduleRuleRow {
 
     pub fn switch(&self) -> &gtk::Switch {
         &self.imp().switch
+    }
+
+    pub fn menu_button(&self) -> &gtk::MenuButton {
+        &self.imp().menu_button
+    }
+
+    pub fn connect_run_action<F>(&self, f: F)
+    where
+        F: Fn(&Self) + 'static,
+    {
+        let action_group = self.imp().actions.get().unwrap();
+        let action = action_group
+            .lookup_action("run-now")
+            .unwrap()
+            .downcast::<gio::SimpleAction>()
+            .unwrap();
+
+        action.connect_activate(glib::clone!(@weak self as obj => move |_, _| {
+            f(&obj);
+        }));
+    }
+
+    pub fn connect_delete_action<F>(&self, f: F)
+    where
+        F: Fn(&Self) + 'static,
+    {
+        let action_group = self.imp().actions.get().unwrap();
+        let action = action_group
+            .lookup_action("delete")
+            .unwrap()
+            .downcast::<gio::SimpleAction>()
+            .unwrap();
+
+        action.connect_activate(glib::clone!(@weak self as obj => move |_, _| {
+            f(&obj);
+        }));
     }
 }

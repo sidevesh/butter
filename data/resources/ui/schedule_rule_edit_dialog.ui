@@ -190,10 +190,10 @@
                     </child>
                     <child>
                       <object class="AdwActionRow">
-                        <property name="title" translatable="yes">Scripts</property>
-                        <property name="subtitle" translatable="yes">Pre and post snapshot and prune scripts</property>
+                        <property name="title" translatable="yes">Network Backup</property>
+                        <property name="subtitle" translatable="yes">Samba network share configuration</property>
                         <property name="activatable">True</property>
-                        <signal name="activated" handler="show_scripts" swapped="yes" />
+                        <signal name="activated" handler="show_network_backup" swapped="yes" />
                         <child>
                           <object class="GtkImage">
                             <property name="icon-name">go-next-symbolic</property>
@@ -203,10 +203,10 @@
                     </child>
                     <child>
                       <object class="AdwActionRow">
-                        <property name="title" translatable="yes">Network Backup</property>
-                        <property name="subtitle" translatable="yes">Samba network share configuration</property>
+                        <property name="title" translatable="yes">Scripts</property>
+                        <property name="subtitle" translatable="yes">Pre and post snapshot and prune scripts</property>
                         <property name="activatable">True</property>
-                        <signal name="activated" handler="show_network_backup" swapped="yes" />
+                        <signal name="activated" handler="show_scripts" swapped="yes" />
                         <child>
                           <object class="GtkImage">
                             <property name="icon-name">go-next-symbolic</property>
@@ -247,20 +247,6 @@
                       </object>
                     </child>
 
-                  </object>
-                </child>
-
-                <child>
-                  <object class="AdwPreferencesGroup" id="remove_group">
-                    <child>
-                      <object class="GtkButton">
-                        <property name="label" translatable="yes">Remove Rule</property>
-                        <signal name="clicked" handler="on_remove_button_clicked" swapped="true" />
-                        <style>
-                          <class name="destructive-action" />
-                        </style>
-                      </object>
-                    </child>
                   </object>
                 </child>
               </object>
@@ -367,32 +353,29 @@
               <object class="AdwPreferencesPage">
                 <child>
                   <object class="AdwPreferencesGroup">
-                    <property name="title" translatable="yes">Pre and Post Snapshot scripts</property>
-                    <property name="description" translatable="yes">Scripts to run before and after the snapshot,&#10;Scripts get the source and target paths passed as arguments,&#10;If the Pre Snapshot script is provided and it fails then the backup would not be performed,&#10;Scripts need to be only writable by root for safety,&#10;Please note that the scripts are run as root and you may cause damage to your system if you are not careful.</property>
+                    <property name="title" translatable="yes">Script Safety Information</property>
+                    <property name="description" translatable="yes">⚠️ Important: Scripts are executed with root privileges and can potentially damage your system if not properly configured.&#10; • If a script file is provided, it must be only writable by root for security&#10; • Use absolute path when specifying the script file location&#10; • If a pre script exits with non-zero exit code then the action will be skipped</property>
+                  </object>
+                </child>
+
+                <child>
+                  <object class="AdwPreferencesGroup">
+                    <property name="title" translatable="yes">Snapshot Scripts</property>
+                    <property name="description" translatable="yes">Scripts to run before and after creating snapshots.&#10;Scripts receive source and target paths as arguments.&#10;Example:&#10; • /usr/local/bin/pre-snapshot.sh will be called as: /usr/local/bin/pre-snapshot.sh /home /home/.snapshots/dynamic_alpaca</property>
 
                     <child>
-                      <object class="AdwActionRow">
+                      <object class="AdwEntryRow" id="pre_snapshot_entry">
                         <property name="title" translatable="yes">Pre Snapshot</property>
-                        <property name="title-lines">1</property>
-                        <child type="suffix">
-                          <object class="GtkEntry" id="pre_snapshot_entry">
-                            <property name="valign">center</property>
-                            <property name="hexpand">True</property>
-                          </object>
-                        </child>
+                        <property name="text"></property>
+                        <property name="show-apply-button">false</property>
                       </object>
                     </child>
 
                     <child>
-                      <object class="AdwActionRow">
+                      <object class="AdwEntryRow" id="post_snapshot_entry">
                         <property name="title" translatable="yes">Post Snapshot</property>
-                        <property name="title-lines">1</property>
-                        <child type="suffix">
-                          <object class="GtkEntry" id="post_snapshot_entry">
-                            <property name="valign">center</property>
-                            <property name="hexpand">True</property>
-                          </object>
-                        </child>
+                        <property name="text"></property>
+                        <property name="show-apply-button">false</property>
                       </object>
                     </child>
 
@@ -401,32 +384,22 @@
 
                 <child>
                   <object class="AdwPreferencesGroup">
-                    <property name="title" translatable="yes">Pre and Post Prune scripts</property>
-                    <property name="description" translatable="yes">Scripts to run before and after pruning snapshots based on the retention policy,&#10;Scripts get the snapshot path passed as argument,&#10;If the Pre Prune script is provided and it fails then the backup would not be pruned,&#10;Scripts need to be only writable by root for safety,&#10;Please note that the scripts are run as root and you may cause damage to your system if you are not careful.</property>
+                    <property name="title" translatable="yes">Prune Scripts</property>
+                    <property name="description" translatable="yes">Scripts to run before and after pruning old snapshots based on retention policy.&#10;Scripts receive snapshot path as argument.&#10;Example:&#10; • /usr/local/bin/pre-prune.sh will be called as: /usr/local/bin/pre-prune.sh /home/.snapshots/dynamic_alpaca</property>
 
                     <child>
-                      <object class="AdwActionRow">
+                      <object class="AdwEntryRow" id="pre_prune_entry">
                         <property name="title" translatable="yes">Pre Prune</property>
-                        <property name="title-lines">1</property>
-                        <child type="suffix">
-                          <object class="GtkEntry" id="pre_prune_entry">
-                            <property name="valign">center</property>
-                            <property name="hexpand">True</property>
-                          </object>
-                        </child>
+                        <property name="text"></property>
+                        <property name="show-apply-button">false</property>
                       </object>
                     </child>
 
                     <child>
-                      <object class="AdwActionRow">
+                      <object class="AdwEntryRow" id="post_prune_entry">
                         <property name="title" translatable="yes">Post Prune</property>
-                        <property name="title-lines">1</property>
-                        <child type="suffix">
-                          <object class="GtkEntry" id="post_prune_entry">
-                            <property name="valign">center</property>
-                            <property name="hexpand">True</property>
-                          </object>
-                        </child>
+                        <property name="text"></property>
+                        <property name="show-apply-button">false</property>
                       </object>
                     </child>
 
@@ -444,71 +417,53 @@
               <object class="AdwPreferencesPage">
                 <child>
                   <object class="AdwPreferencesGroup">
-                    <property name="title" translatable="yes">Network Share to backup to</property>
-                    <property name="description" translatable="yes">Details of the network share to backup to</property>
+                    <property name="title" translatable="yes">Network Share Configuration</property>
+                    <property name="description" translatable="yes">Configure Samba (SMB/CIFS) network share details for backup storage.&#10;Examples:&#10; • Server Address: 192.168.1.100 or server.local&#10; • Share Name: backups or shared&#10; • Remote Path: /butter-backups or /snapshots</property>
 
                     <child>
-                      <object class="AdwActionRow">
-                        <property name="title" translatable="yes">Address</property>
-                        <property name="title-lines">1</property>
-                        <child type="suffix">
-                          <object class="GtkEntry" id="smb_server">
-                            <property name="valign">center</property>
-                            <property name="hexpand">True</property>
-                          </object>
-                        </child>
+                      <object class="AdwEntryRow" id="smb_server">
+                        <property name="title" translatable="yes">Server Address</property>
+                        <property name="text"></property>
+                        <property name="show-apply-button">false</property>
                       </object>
                     </child>
 
                     <child>
-                      <object class="AdwActionRow">
-                        <property name="title" translatable="yes">Share</property>
-                        <property name="title-lines">1</property>
-                        <child type="suffix">
-                          <object class="GtkEntry" id="smb_share">
-                            <property name="valign">center</property>
-                            <property name="hexpand">True</property>
-                          </object>
-                        </child>
+                      <object class="AdwEntryRow" id="smb_share">
+                        <property name="title" translatable="yes">Share Name</property>
+                        <property name="text"></property>
+                        <property name="show-apply-button">false</property>
                       </object>
                     </child>
 
                     <child>
-                      <object class="AdwActionRow">
-                        <property name="title" translatable="yes">Location</property>
-                        <property name="title-lines">1</property>
-                        <child type="suffix">
-                          <object class="GtkEntry" id="smb_location">
-                            <property name="valign">center</property>
-                            <property name="hexpand">True</property>
-                          </object>
-                        </child>
+                      <object class="AdwEntryRow" id="smb_location">
+                        <property name="title" translatable="yes">Remote Path</property>
+                        <property name="text"></property>
+                        <property name="show-apply-button">false</property>
                       </object>
                     </child>
+                  </object>
+                </child>
+
+                <child>
+                  <object class="AdwPreferencesGroup">
+                    <property name="title" translatable="yes">Authentication</property>
+                    <property name="description" translatable="yes">Leave username and password empty if the share allows anonymous access</property>
 
                     <child>
-                      <object class="AdwActionRow">
+                      <object class="AdwEntryRow" id="smb_username">
                         <property name="title" translatable="yes">Username</property>
-                        <property name="title-lines">1</property>
-                        <child type="suffix">
-                          <object class="GtkEntry" id="smb_username">
-                            <property name="valign">center</property>
-                            <property name="hexpand">True</property>
-                          </object>
-                        </child>
+                        <property name="text"></property>
+                        <property name="show-apply-button">false</property>
                       </object>
                     </child>
 
                     <child>
-                      <object class="AdwActionRow">
+                      <object class="AdwPasswordEntryRow" id="smb_password">
                         <property name="title" translatable="yes">Password</property>
-                        <property name="title-lines">1</property>
-                        <child type="suffix">
-                          <object class="GtkEntry" id="smb_password">
-                            <property name="valign">center</property>
-                            <property name="hexpand">True</property>
-                          </object>
-                        </child>
+                        <property name="text"></property>
+                        <property name="show-apply-button">false</property>
                       </object>
                     </child>
                   </object>

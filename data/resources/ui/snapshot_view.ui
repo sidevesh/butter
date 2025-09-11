@@ -14,12 +14,12 @@
     <menu id="selection_menu_model">
       <section>
         <item>
-          <attribute name="label" translatable="yes">Open</attribute>
+          <attribute name="label" translatable="yes">Browse Snapshot</attribute>
           <attribute name="action">view.open</attribute>
         </item>
         <item>
-          <attribute name="label" translatable="yes">Show Details</attribute>
-          <attribute name="action">view.show-details</attribute>
+          <attribute name="label" translatable="yes">Show Info</attribute>
+          <attribute name="action">view.show-info</attribute>
         </item>
         <item>
           <attribute name="label" translatable="yes">Rename…</attribute>
