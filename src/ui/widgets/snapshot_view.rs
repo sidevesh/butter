@@ -259,8 +259,8 @@ impl SnapshotView {
             view.open_snapshot(idx);
         }));
 
-        let show_details_action = gio::SimpleAction::new("show-info", None);
-        show_details_action.connect_activate(glib::clone!(@weak self as view => move |_, _| {
+        let show_info_action = gio::SimpleAction::new("show-info", None);
+        show_info_action.connect_activate(glib::clone!(@weak self as view => move |_, _| {
             let selection_model = view.imp().column_view.get().model().unwrap();
             let selection = selection_model.selection();
             if selection.size() != 1 {
@@ -318,13 +318,13 @@ impl SnapshotView {
 
         let actions = &imp.actions;
         actions.add_action(&open_action);
-        actions.add_action(&show_details_action);
+        actions.add_action(&show_info_action);
         actions.add_action(&rename_action);
         actions.add_action(&delete_action);
 
         let mut single_actions = imp.single_select_actions.borrow_mut();
         single_actions.push(open_action);
-        single_actions.push(show_details_action);
+        single_actions.push(show_info_action);
         single_actions.push(rename_action);
         self.insert_action_group("view", Some(actions));
     }
