@@ -931,6 +931,10 @@ impl Rule {
         eprintln!("DEBUG: snapshot_with_connection called with force_run={}, has_connection={}", force_run, connection.is_some());
         eprintln!("DEBUG: processing {} subvolumes", self.subvolumes.len());
         
+        // Generate a run_id for this scheduled run to group all snapshots created together
+        let run_id = Some(Uuid::new_v4());
+        eprintln!("DEBUG: generated run_id: {:?}", run_id);
+        
         for subvol in &self.subvolumes {
             log::info!(
                 "creating a snapshot from '{}' in '{}'",
@@ -939,7 +943,7 @@ impl Rule {
             );
             eprintln!("DEBUG: processing subvolume {} -> {}", subvol.path.display(), subvol.target_dir.display());
             
-            let ret = subvol.snapshot(self, force_run, connection.clone());
+            let ret = subvol.snapshot(self, force_run, connection.clone(), run_id);
             if let Err(e) = ret {
                 log::error!(
                     "failed to create a snapshot from '{}': {}",
@@ -975,7 +979,7 @@ pub struct RuleSubvolume {
 }
 
 impl RuleSubvolume {
-    fn snapshot(&self, rule: &Rule, force_run: bool, connection: Option<std::sync::Arc<zbus::Connection>>) -> anyhow::Result<()> {
+    fn snapshot(&self, rule: &Rule, force_run: bool, connection: Option<std::sync::Arc<zbus::Connection>>, run_id: Option<Uuid>) -> anyhow::Result<()> {
         eprintln!("DEBUG: RuleSubvolume::snapshot called with force_run={}", force_run);
         eprintln!("DEBUG: rule.snapshot_on_battery={}", rule.snapshot_on_battery);
         eprintln!("DEBUG: is_power_available()={}", is_power_available());
@@ -1072,7 +1076,7 @@ impl RuleSubvolume {
             };
             
             eprintln!("DEBUG: about to call create_butter_snapshot with source={}, target={}", self.path.display(), target_path.display());
-            match create_butter_snapshot(&self.path, &target_path, true, Some(pre_hook_info.clone()), Some(rule.uuid)) {
+            match create_butter_snapshot(&self.path, &target_path, true, Some(pre_hook_info.clone()), Some(rule.uuid), run_id) {
                 Ok(_) => {
                     eprintln!("DEBUG: create_butter_snapshot succeeded for {}", target_path.display());
                     

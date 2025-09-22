@@ -48,6 +48,9 @@ pub struct SnapshotMetadata {
     /// UUID of the schedule that created this snapshot
     #[serde(default)]
     pub schedule_uuid: Option<Uuid>,
+    /// UUID to group snapshots created in the same scheduled run
+    #[serde(default)]
+    pub run_id: Option<Uuid>,
     /// Pre-snapshot hook execution information
     #[serde(default)]
     pub pre_snapshot_hook: HookExecutionInfo,
