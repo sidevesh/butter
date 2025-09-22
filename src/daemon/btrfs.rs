@@ -97,6 +97,10 @@ pub fn read_all_mounted_btrfs_fs() -> io::Result<Vec<Filesystem>> {
             if entry.fs_type != "btrfs" {
                 continue;
             }
+            // Skip loop devices to avoid showing them in the filesystem selector
+            if entry.spec.starts_with("/dev/loop") {
+                continue;
+            }
             let mnt_path = &entry.target.ok_or(io::ErrorKind::InvalidData)?;
             let file = fs::File::open(mnt_path)?;
 
