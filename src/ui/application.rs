@@ -1,6 +1,6 @@
 use gettext::gettext;
 
-use gtk::{gio, glib};
+use gtk::{gdk, gio, glib, prelude::*};
 
 use crate::filesystem::GFilesystem;
 use crate::{config, ui::prelude::*};
@@ -83,7 +83,21 @@ impl Application {
         self.imp().store.get().unwrap()
     }
 
+    fn load_css(&self) {
+        let provider = gtk::CssProvider::new();
+        provider.load_from_resource("/org/zhangyuannie/butter/style.css");
+        
+        gtk::style_context_add_provider_for_display(
+            &gdk::Display::default().unwrap(),
+            &provider,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+    }
+
     pub fn build_ui(&self) {
+        // Load CSS styles
+        self.load_css();
+        
         let window = AppWindow::new(self);
         let view_stack = window.view_stack();
         let header_bar = window.header_bar();

@@ -20,3 +20,5 @@ mod snapshot_view;
 pub use snapshot_view::SnapshotView;
 mod snapshot_details_window;
 pub use snapshot_details_window::SnapshotDetailsWindow;
+mod circular_progress;
+pub use circular_progress::CircularProgress;

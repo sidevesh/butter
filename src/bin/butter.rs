@@ -38,6 +38,13 @@ fn main() {
 }
 
 fn gui() {
+    // Create a current thread runtime for D-Bus operations
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("Failed to create Tokio runtime");
+    
+    let _guard = rt.enter();
     let store = Store::new().expect("Failed to connect to system dbus");
 
     gettext::setlocale(gettext::LocaleCategory::LcAll, "");

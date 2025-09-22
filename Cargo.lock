@@ -372,6 +372,7 @@ dependencies = [
  "chrono",
  "clap",
  "env_logger",
+ "futures-util",
  "gettext-rs",
  "gtk4",
  "indexmap",

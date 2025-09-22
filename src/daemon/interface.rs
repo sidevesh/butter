@@ -276,17 +276,36 @@ impl Service<'static> {
         #[zbus(header)] hdr: MessageHeader<'_>,
         rule: Rule,
     ) -> Result<(), Error> {
+        // First, perform PolicyKit authentication synchronously
         self.check_authorization(&hdr, SCHEDULE_AID).await?;
         
         // Debug logging
         eprintln!("DEBUG: run_rule_now called for rule: {}", rule.path.display());
         eprintln!("DEBUG: rule has {} subvolumes", rule.subvolumes.len());
+        eprintln!("DEBUG: Authorization successful, starting backup in background");
         
-        // Execute the rule's snapshot directly with force_run=true to skip power checks
-        rule.snapshot_with_options(true);
+        // Now spawn the backup operation as a background blocking task
+        let connection = Some(std::sync::Arc::new(self.conn.clone()));
+        let rule_clone = rule.clone();
+        tokio::task::spawn_blocking(move || {
+            eprintln!("DEBUG: Background backup task started");
+            // Execute the rule's snapshot directly with force_run=true to skip power checks
+            rule_clone.snapshot_with_connection(true, connection);
+            eprintln!("DEBUG: Background backup task completed");
+        });
         
-        eprintln!("DEBUG: snapshot_with_options completed");
-        
+        // Return immediately after authentication - the backup runs in background
+        eprintln!("DEBUG: run_rule_now returning immediately, backup running in background");
         Ok(())
     }
+
+    /// Signal emitted during backup progress
+    #[dbus_interface(signal)]
+    async fn backup_progress(
+        ctxt: &zbus::SignalContext<'_>,
+        backup_path: &str,
+        bytes_transferred: u64,
+        transfer_rate_mb: f64,
+        completed: bool,
+    ) -> zbus::Result<()>;
 }

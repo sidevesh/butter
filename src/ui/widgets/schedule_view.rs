@@ -1,8 +1,9 @@
 use adw::prelude::*;
 use adw::subclass::prelude::*;
-use gtk::{glib, CompositeTemplate};
+use gtk::{gio, glib, CompositeTemplate};
+use futures_util::StreamExt;
 
-use crate::{rule::GRule, ui::{prelude::*, store::Store}};
+use crate::{rule::{GRule, Rule}, ui::{prelude::*, store::Store}};
 
 use super::{ScheduleRuleEditDialog, ScheduleRuleRow};
 
@@ -136,13 +137,32 @@ impl ScheduleView {
 
         dialog.connect_response(None, glib::clone!(@weak self as obj, @weak rule => move |_, response| {
             if response == "run" {
-                let store = obj.imp().store.get().unwrap();
-                if let Err(error) = store.run_rule_now(rule.inner()) {
-                    obj.alert(&error.to_string());
-                } else {
-                    // Show success message
-                    obj.alert("Schedule executed successfully");
-                }
+                // Use the Store's method which properly handles PolicyKit authentication
+                // but listen for completion signals to provide feedback
+                let store = obj.imp().store.get().unwrap().clone(); 
+                let rule_inner = rule.inner().clone();
+                let rule_inner_for_signal = rule_inner.clone();
+                
+                // Start listening for completion signals first
+                glib::spawn_future_local(glib::clone!(@weak obj => async move {
+                    // Listen for backup completion signal
+                    if let Err(e) = Self::listen_for_backup_completion(&obj, &rule_inner_for_signal).await {
+                        eprintln!("Error listening for backup completion: {}", e);
+                    }
+                }));
+                
+                // Small delay to let the dialog close, then call the Store method
+                glib::timeout_add_local_once(std::time::Duration::from_millis(100), move || {
+                    // This should trigger PolicyKit authentication and return quickly now
+                    match store.run_rule_now(&rule_inner) {
+                        Ok(_) => {
+                            obj.alert("Backup started successfully");
+                        }
+                        Err(error) => {
+                            obj.alert(&format!("Failed to start backup: {}", error));
+                        }
+                    }
+                });
             }
         }));
 
@@ -173,5 +193,42 @@ impl ScheduleView {
         }));
 
         dialog.set_visible(true);
+    }
+
+    async fn listen_for_backup_completion(obj: &ScheduleView, _rule: &Rule) -> anyhow::Result<()> {
+        use futures_util::StreamExt;
+        
+        // Create async D-Bus connection for listening to signals only
+        let conn = zbus::Connection::system().await?;
+        let butterd = crate::daemon::proxy::Butter1Proxy::new(&conn).await?;
+        
+        // Subscribe to backup progress signals
+        let mut signal_stream = butterd.receive_backup_progress().await?;
+        
+        // Listen for progress signals with a timeout
+        let timeout = std::time::Duration::from_secs(300); // 5 minute timeout
+        let deadline = tokio::time::Instant::now() + timeout;
+        
+        while tokio::time::Instant::now() < deadline {
+            tokio::select! {
+                signal_opt = signal_stream.next() => {
+                    if let Some(signal) = signal_opt {
+                        let args = signal.args()?;
+                        if args.completed {
+                            obj.alert("Backup completed successfully! ✓");
+                            return Ok(());
+                        }
+                        // Could show progress updates here if desired
+                    }
+                }
+                _ = tokio::time::sleep(std::time::Duration::from_millis(100)) => {
+                    // Continue waiting
+                }
+            }
+        }
+        
+        // Timeout reached
+        obj.alert("Backup timeout - check system logs for status");
+        Ok(())
     }
 }

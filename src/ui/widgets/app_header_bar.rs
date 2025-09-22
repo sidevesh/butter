@@ -4,6 +4,8 @@ mod imp {
     use adw::subclass::prelude::*;
     use gtk::glib::{self, once_cell::sync::Lazy};
     use gtk::{prelude::*, CompositeTemplate};
+    use std::cell::RefCell;
+    use crate::ui::widgets::CircularProgress;
 
     #[allow(non_snake_case, non_upper_case_globals)]
     mod Property {
@@ -11,7 +13,7 @@ mod imp {
         pub const TitleEnd: usize = 2;
     }
 
-    #[derive(Default, CompositeTemplate)]
+    #[derive(CompositeTemplate)]
     #[template(resource = "/org/zhangyuannie/butter/ui/app_header_bar.ui")]
     pub struct AppHeaderBar {
         #[template_child]
@@ -24,6 +26,58 @@ mod imp {
         pub end_stack: TemplateChild<gtk::Stack>,
         #[template_child]
         pub switch: TemplateChild<gtk::Switch>,
+        #[template_child]
+        pub progress_button: TemplateChild<gtk::MenuButton>,
+        #[template_child]
+        pub progress_icon_container: TemplateChild<gtk::Box>,
+        #[template_child]
+        pub progress_stack: TemplateChild<gtk::Stack>,
+        #[template_child]
+        pub progress_bar: TemplateChild<gtk::ProgressBar>,
+        #[template_child]
+        pub progress_percentage: TemplateChild<gtk::Label>,
+        #[template_child]
+        pub completion_status_label: TemplateChild<gtk::Label>,
+        #[template_child]
+        pub completion_time_label: TemplateChild<gtk::Label>,
+        #[template_child]
+        pub schedule_name_label: TemplateChild<gtk::Label>,
+        pub progress_animation_id: RefCell<Option<glib::SourceId>>,
+        pub progress_icon: RefCell<Option<CircularProgress>>,
+        pub check_icon: RefCell<Option<gtk::Image>>,
+        pub dbus_connection: RefCell<Option<zbus::Connection>>,
+        pub backup_in_progress: RefCell<bool>,
+        pub backup_completed: RefCell<bool>,
+        pub backup_completion_time: RefCell<Option<String>>,
+        pub progress_button_shown: RefCell<bool>,
+    }
+
+    impl Default for AppHeaderBar {
+        fn default() -> Self {
+            Self {
+                view_switcher_title: TemplateChild::default(),
+                fs_dropdown: TemplateChild::default(),
+                start_stack: TemplateChild::default(),
+                end_stack: TemplateChild::default(),
+                switch: TemplateChild::default(),
+                progress_button: TemplateChild::default(),
+                progress_icon_container: TemplateChild::default(),
+                progress_stack: TemplateChild::default(),
+                progress_bar: TemplateChild::default(),
+                progress_percentage: TemplateChild::default(),
+                completion_status_label: TemplateChild::default(),
+                completion_time_label: TemplateChild::default(),
+                schedule_name_label: TemplateChild::default(),
+                progress_animation_id: RefCell::new(None),
+                progress_icon: RefCell::new(None),
+                check_icon: RefCell::new(None),
+                dbus_connection: RefCell::new(None),
+                backup_in_progress: RefCell::new(false),
+                backup_completed: RefCell::new(false),
+                backup_completion_time: RefCell::new(None),
+                progress_button_shown: RefCell::new(false),
+            }
+        }
     }
 
     #[glib::object_subclass]
@@ -42,6 +96,13 @@ mod imp {
     }
 
     impl ObjectImpl for AppHeaderBar {
+        fn constructed(&self) {
+            self.parent_constructed();
+            eprintln!("DEBUG: AppHeaderBar constructed - setting up progress widgets and D-Bus connection");
+            self.setup_progress_widgets();
+            self.setup_dbus_connection();
+        }
+
         fn properties() -> &'static [glib::ParamSpec] {
             static PROPERTIES: Lazy<Vec<glib::ParamSpec>> = Lazy::new(|| {
                 let ret = vec![
@@ -73,6 +134,224 @@ mod imp {
             }
         }
     }
+
+    impl AppHeaderBar {
+        fn setup_progress_widgets(&self) {
+            // Create small circular progress for the button icon
+            let progress_icon = CircularProgress::new();
+            progress_icon.set_size_request(24, 24);
+            progress_icon.add_css_class("circular-progress");
+            self.progress_icon_container.append(&progress_icon);
+            *self.progress_icon.borrow_mut() = Some(progress_icon);
+            
+            // Create check icon for completion state
+            let check_icon = gtk::Image::from_icon_name("object-select-symbolic");
+            check_icon.set_size_request(24, 24);
+            check_icon.add_css_class("success");
+            check_icon.set_visible(false); // Initially hidden
+            self.progress_icon_container.append(&check_icon);
+            *self.check_icon.borrow_mut() = Some(check_icon);
+            
+            // Initially hide the progress button
+            self.progress_button.set_visible(false);
+            
+            // Set the progress stack to show progress initially
+            self.progress_stack.set_visible_child_name("progress");
+        }
+
+        fn setup_dbus_connection(&self) {
+            eprintln!("DEBUG: setup_dbus_connection called - starting D-Bus setup with blocking connection approach");
+            let progress_icon = self.progress_icon.clone();
+            let check_icon = self.check_icon.clone();
+            let progress_bar = self.progress_bar.clone();
+            let progress_percentage = self.progress_percentage.clone();
+            let progress_stack = self.progress_stack.clone();
+            let completion_status_label = self.completion_status_label.clone();
+            let completion_time_label = self.completion_time_label.clone();
+            let backup_in_progress = self.backup_in_progress.clone();
+            let backup_completed = self.backup_completed.clone();
+            let backup_completion_time = self.backup_completion_time.clone();
+            let progress_button_shown = self.progress_button_shown.clone();
+            let progress_button = self.progress_button.clone();
+            
+            // Create a channel to send progress data from background thread to main thread
+            let (sender, receiver) = std::sync::mpsc::channel::<(u64, f64, bool)>();
+            
+            // Spawn a background thread for D-Bus signal listening using blocking connection like Store does
+            std::thread::spawn(move || {
+                eprintln!("DEBUG: Inside signal listening thread");
+                
+                // Create blocking D-Bus connection like Store does
+                match zbus::blocking::Connection::system() {
+                    Ok(connection) => {
+                        eprintln!("DEBUG: Successfully created blocking D-Bus connection");
+                        
+                        // Create blocking proxy
+                        match crate::daemon::proxy::Butter1ProxyBlocking::new(&connection) {
+                            Ok(butterd) => {
+                                eprintln!("DEBUG: Created blocking Butter1 proxy for signal listening");
+                                
+                                // Try to get a signal stream from the blocking proxy
+                                match butterd.receive_backup_progress() {
+                                    Ok(mut signal_stream) => {
+                                        eprintln!("DEBUG: Subscribed to BackupProgress signals via blocking proxy");
+                                        
+                                        // Listen for progress signals in blocking mode
+                                        loop {
+                                            match signal_stream.next() {
+                                                Some(signal) => {
+                                                    match signal.args() {
+                                                        Ok(args) => {
+                                                            eprintln!("DEBUG: Received backup progress: {} bytes, {:.2} MB/s, completed: {}", 
+                                                                args.bytes_transferred, args.transfer_rate_mb, args.completed);
+                                                            
+                                                            // Send progress data to main thread
+                                                            if let Err(e) = sender.send((args.bytes_transferred, args.transfer_rate_mb, args.completed)) {
+                                                                eprintln!("DEBUG: Failed to send progress data to main thread: {}", e);
+                                                                break;
+                                                            }
+                                                        },
+                                                        Err(e) => {
+                                                            eprintln!("DEBUG: Failed to parse backup progress signal args: {}", e);
+                                                        }
+                                                    }
+                                                },
+                                                None => {
+                                                    eprintln!("DEBUG: Signal stream ended");
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                    },
+                                    Err(e) => {
+                                        eprintln!("DEBUG: Failed to subscribe to backup progress signals: {}", e);
+                                    }
+                                }
+                            },
+                            Err(e) => {
+                                eprintln!("DEBUG: Failed to create blocking Butter1 proxy: {}", e);
+                            }
+                        }
+                    },
+                    Err(e) => {
+                        eprintln!("DEBUG: Failed to create blocking D-Bus connection: {}", e);
+                    }
+                }
+            });
+            
+            // Set up receiver on main thread using glib idle callback
+            glib::source::idle_add_local(move || {
+                // Check for new progress data from background thread
+                match receiver.try_recv() {
+                    Ok((bytes_transferred, transfer_rate_mb, completed)) => {
+                        Self::update_progress_ui(
+                            &progress_icon,
+                            &check_icon,
+                            &progress_bar, 
+                            &progress_percentage,
+                            &progress_stack,
+                            &completion_status_label,
+                            &completion_time_label,
+                            &backup_in_progress,
+                            &backup_completed,
+                            &backup_completion_time,
+                            &progress_button_shown,
+                            &progress_button,
+                            bytes_transferred,
+                            transfer_rate_mb,
+                            completed
+                        );
+                        glib::ControlFlow::Continue
+                    },
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        // No data available right now, continue polling
+                        glib::ControlFlow::Continue
+                    },
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        eprintln!("DEBUG: Progress channel disconnected, stopping receiver");
+                        glib::ControlFlow::Break
+                    }
+                }
+            });
+        }
+        
+        fn update_progress_ui(
+            progress_icon: &std::cell::RefCell<Option<CircularProgress>>,
+            check_icon: &std::cell::RefCell<Option<gtk::Image>>,
+            progress_bar: &gtk::ProgressBar,
+            progress_percentage: &gtk::Label,
+            progress_stack: &gtk::Stack,
+            completion_status_label: &gtk::Label,
+            completion_time_label: &gtk::Label,
+            backup_in_progress: &std::cell::RefCell<bool>,
+            backup_completed: &std::cell::RefCell<bool>,
+            backup_completion_time: &std::cell::RefCell<Option<String>>,
+            progress_button_shown: &std::cell::RefCell<bool>,
+            progress_button: &gtk::MenuButton,
+            bytes_transferred: u64,
+            transfer_rate_mb: f64,
+            completed: bool,
+        ) {
+            if completed {
+                // Backup completed
+                *backup_in_progress.borrow_mut() = false;
+                *backup_completed.borrow_mut() = true;
+                
+                // Get current time for completion timestamp
+                let now = chrono::Local::now();
+                let completion_time = now.format("%I:%M %p on %B %d").to_string();
+                *backup_completion_time.borrow_mut() = Some(completion_time.clone());
+                
+                // Hide progress icon and show check icon
+                if let Some(icon) = progress_icon.borrow().as_ref() {
+                    icon.set_visible(false);
+                }
+                if let Some(check) = check_icon.borrow().as_ref() {
+                    check.set_visible(true);
+                }
+                
+                // Switch to completion view in popover
+                progress_stack.set_visible_child_name("completed");
+                completion_time_label.set_text(&format!("Completed at {}", completion_time));
+                
+            } else {
+                // Backup in progress
+                *backup_in_progress.borrow_mut() = true;
+                *backup_completed.borrow_mut() = false;
+                
+                // Show the progress button if not already shown
+                if !*progress_button_shown.borrow() {
+                    progress_button.set_visible(true);
+                    *progress_button_shown.borrow_mut() = true;
+                }
+                
+                // Show progress icon and hide check icon
+                if let Some(icon) = progress_icon.borrow().as_ref() {
+                    icon.set_visible(true);
+                }
+                if let Some(check) = check_icon.borrow().as_ref() {
+                    check.set_visible(false);
+                }
+                
+                // Switch to progress view in popover
+                progress_stack.set_visible_child_name("progress");
+                
+                // Since we don't know total size, show transfer rate as a pulsing progress
+                // Normalize transfer rate to a progress value (assume max ~50MB/s for full progress)
+                let pulse_progress = (transfer_rate_mb / 50.0).min(1.0).max(0.1);
+                
+                if let Some(icon) = progress_icon.borrow().as_ref() {
+                    icon.set_progress(pulse_progress);
+                }
+                progress_bar.set_fraction(pulse_progress);
+                
+                // Show transfer rate and data transferred
+                let mb_transferred = bytes_transferred as f64 / (1024.0 * 1024.0);
+                progress_percentage.set_text(&format!("{:.1} MB/s ({:.1} MB)", transfer_rate_mb, mb_transferred));
+            }
+        }
+    }
+
     impl WidgetImpl for AppHeaderBar {}
     impl BinImpl for AppHeaderBar {}
 }
@@ -104,5 +383,9 @@ impl AppHeaderBar {
 
     pub fn switch(&self) -> &gtk::Switch {
         self.imp().switch.as_ref()
+    }
+
+    pub fn progress_button(&self) -> &gtk::MenuButton {
+        self.imp().progress_button.as_ref()
     }
 }

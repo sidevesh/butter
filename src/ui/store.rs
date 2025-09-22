@@ -241,6 +241,14 @@ impl Store {
         Ok(())
     }
 
+    pub async fn run_rule_now_async(&self, rule: &Rule) -> anyhow::Result<()> {
+        // Create a new async connection for this operation
+        let conn = zbus::Connection::system().await?;
+        let butterd = crate::daemon::proxy::Butter1Proxy::new(&conn).await?;
+        butterd.run_rule_now(rule).await?;
+        Ok(())
+    }
+
     /// Start auto-refresh timer that updates subvolumes every second
     pub fn start_auto_refresh(&self) {
         let store_weak = self.downgrade();

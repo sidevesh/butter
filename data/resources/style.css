@@ -1,0 +1,10 @@
+/* Circular Progress Widget */
+.circular-progress {
+  min-width: 24px;
+  min-height: 24px;
+}
+
+.circular-progress-large {
+  min-width: 80px;
+  min-height: 80px;
+}

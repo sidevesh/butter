@@ -3,7 +3,7 @@ mod object;
 pub use object::GRule;
 use zbus::zvariant;
 
-use std::{cmp, fs, io::{Result, ErrorKind, Read}, os::unix::prelude::OsStrExt, os::unix::fs::PermissionsExt, path::PathBuf, process::{Command, exit}};
+use std::{cmp, fs, io::{Result, ErrorKind, Read}, os::unix::prelude::OsStrExt, os::unix::fs::PermissionsExt, path::{Path, PathBuf}, process::{Command, exit}};
 
 use chrono::{DateTime, Datelike, NaiveDateTime, Timelike, Utc};
 use log;
@@ -169,6 +169,69 @@ fn is_power_available() -> bool {
     }
 
     return found_mains_online || found_battery_not_discharging
+}
+
+fn is_mounted(mount_point: &str) -> bool {
+    eprintln!("DEBUG: is_mounted - Checking if {} is mounted", mount_point);
+    
+    // Read /proc/mounts to check if the mount point is active
+    match std::fs::read_to_string("/proc/mounts") {
+        Ok(mounts_content) => {
+            for line in mounts_content.lines() {
+                let fields: Vec<&str> = line.split_whitespace().collect();
+                if fields.len() >= 2 {
+                    let mounted_path = fields[1];
+                    if mounted_path == mount_point {
+                        eprintln!("DEBUG: is_mounted - Found active mount at: {}", mount_point);
+                        return true;
+                    }
+                }
+            }
+            eprintln!("DEBUG: is_mounted - No active mount found at: {}", mount_point);
+            false
+        }
+        Err(err) => {
+            eprintln!("DEBUG: is_mounted - Failed to read /proc/mounts: {}", err);
+            false
+        }
+    }
+}
+
+fn find_loop_device_for_file(file_path: &str) -> Option<String> {
+    eprintln!("DEBUG: find_loop_device_for_file - Checking for existing loop device for: {}", file_path);
+    
+    // Get the canonical path to handle any symlinks
+    let canonical_path = match std::fs::canonicalize(file_path) {
+        Ok(path) => path.to_string_lossy().to_string(),
+        Err(_) => {
+            eprintln!("DEBUG: find_loop_device_for_file - Could not canonicalize path, using original: {}", file_path);
+            file_path.to_string()
+        }
+    };
+    
+    // Use losetup to find associated loop devices
+    match Command::new("losetup").arg("-j").arg(&canonical_path).output() {
+        Ok(output) if output.status.success() => {
+            let output_str = String::from_utf8_lossy(&output.stdout);
+            if !output_str.is_empty() {
+                // Parse the output to extract the loop device name
+                // Format is typically: /dev/loop0: [device]:inode (file_path)
+                for line in output_str.lines() {
+                    if let Some(colon_pos) = line.find(':') {
+                        let device = line[..colon_pos].trim().to_string();
+                        eprintln!("DEBUG: find_loop_device_for_file - Found existing loop device: {}", device);
+                        return Some(device);
+                    }
+                }
+            }
+            eprintln!("DEBUG: find_loop_device_for_file - No existing loop device found for: {}", file_path);
+            None
+        }
+        Ok(_) | Err(_) => {
+            eprintln!("DEBUG: find_loop_device_for_file - losetup command failed or no device found");
+            None
+        }
+    }
 }
 
 fn create_mount_point(mount_point: &str) -> std::result::Result<(), String> {
@@ -482,30 +545,38 @@ fn prepare_external_backup_resources(smb_server: &str, smb_share: &str, smb_loca
     };
     eprintln!("DEBUG: prepare_external_backup_resources - SMB mount options: {}", smb_mount_options);
 
-    // Mount the SMB share with properly quoted arguments
-    let smb_share_path = format!("//{}/{}", smb_server, smb_share);
-    eprintln!("DEBUG: prepare_external_backup_resources - Mounting SMB share");
-    eprintln!("DEBUG: prepare_external_backup_resources - Mount command: mount -t cifs -o '{}' '{}' '{}'", smb_mount_options, smb_share_path, smb_mount_point);
-    let mount_result = Command::new("mount")
-        .args(&["-t", "cifs", "-o", &smb_mount_options, &smb_share_path, &smb_mount_point])
-        .status();
+    // Check if SMB share is already mounted
+    let is_smb_already_mounted = is_mounted(&smb_mount_point);
+    eprintln!("DEBUG: prepare_external_backup_resources - Is SMB already mounted: {}", is_smb_already_mounted);
     
-    match mount_result {
-        Ok(status) if status.success() => {
-            eprintln!("DEBUG: prepare_external_backup_resources - SMB share mounted successfully");
-        },
-        Ok(status) => {
-            let code = status.code().unwrap_or(-1);
-            eprintln!("DEBUG: prepare_external_backup_resources - SMB mount failed with exit code: {}", code);
-            cleanup_external_backup_resources(&smb_mount_point, false, None, None, None, Some(false), credentials_file.as_deref());
-            return Err(format!("Failed to mount SMB share with exit code: {}", code));
-        },
-        Err(err) => {
-            eprintln!("DEBUG: prepare_external_backup_resources - SMB mount failed: {}", err);
-            eprintln!("Failed to mount SMB share: {}", err);
-            cleanup_external_backup_resources(&smb_mount_point, false, None, None, None, Some(false), credentials_file.as_deref());
-            return Err(format!("Failed to mount SMB share: {}", err));
+    if !is_smb_already_mounted {
+        // Mount the SMB share with properly quoted arguments
+        let smb_share_path = format!("//{}/{}", smb_server, smb_share);
+        eprintln!("DEBUG: prepare_external_backup_resources - Mounting SMB share");
+        eprintln!("DEBUG: prepare_external_backup_resources - Mount command: mount -t cifs -o '{}' '{}' '{}'", smb_mount_options, smb_share_path, smb_mount_point);
+        let mount_result = Command::new("mount")
+            .args(&["-t", "cifs", "-o", &smb_mount_options, &smb_share_path, &smb_mount_point])
+            .status();
+        
+        match mount_result {
+            Ok(status) if status.success() => {
+                eprintln!("DEBUG: prepare_external_backup_resources - SMB share mounted successfully");
+            },
+            Ok(status) => {
+                let code = status.code().unwrap_or(-1);
+                eprintln!("DEBUG: prepare_external_backup_resources - SMB mount failed with exit code: {}", code);
+                cleanup_external_backup_resources(&smb_mount_point, false, None, None, None, Some(false), credentials_file.as_deref());
+                return Err(format!("Failed to mount SMB share with exit code: {}", code));
+            },
+            Err(err) => {
+                eprintln!("DEBUG: prepare_external_backup_resources - SMB mount failed: {}", err);
+                eprintln!("Failed to mount SMB share: {}", err);
+                cleanup_external_backup_resources(&smb_mount_point, false, None, None, None, Some(false), credentials_file.as_deref());
+                return Err(format!("Failed to mount SMB share: {}", err));
+            }
         }
+    } else {
+        eprintln!("DEBUG: prepare_external_backup_resources - SMB share is already mounted, skipping mount");
     }
 
     // Define the full path for the sparsefile
@@ -520,7 +591,7 @@ fn prepare_external_backup_resources(smb_server: &str, smb_share: &str, smb_loca
         if let Err(err) = create_sparsefile(&sparsefile, &smb_mount_point) {
             eprintln!("DEBUG: prepare_external_backup_resources - Failed to create sparsefile: {}", err);
             eprintln!("{}", err);
-            cleanup_external_backup_resources(&smb_mount_point, true, None, None, None, Some(false), credentials_file.as_deref());
+            cleanup_external_backup_resources(&smb_mount_point, is_smb_already_mounted, None, None, None, Some(false), credentials_file.as_deref());
             exit(1);
         } else {
             eprintln!("DEBUG: prepare_external_backup_resources - Sparsefile created successfully");
@@ -530,31 +601,38 @@ fn prepare_external_backup_resources(smb_server: &str, smb_share: &str, smb_loca
         eprintln!("DEBUG: prepare_external_backup_resources - Sparsefile already exists");
     }
 
-    // Set up loop device
-    eprintln!("DEBUG: prepare_external_backup_resources - Setting up loop device");
-    eprintln!("DEBUG: prepare_external_backup_resources - Loop setup command: losetup --show --find {}", sparsefile);
-    let loop_device = match Command::new("losetup").arg("--show").arg("--find").arg(&sparsefile).output() {
-        Ok(output) if output.status.success() => {
-            let device = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            if device.is_empty() {
-                eprintln!("DEBUG: prepare_external_backup_resources - Loop device setup returned empty string");
-                cleanup_external_backup_resources(&smb_mount_point, true, if newly_created { Some(&sparsefile) } else { None }, None, None, Some(false), credentials_file.as_deref());
-                return Err("Failed to set up loop device: empty device name returned".to_string());
+    // Check for existing loop device first
+    eprintln!("DEBUG: prepare_external_backup_resources - Checking for existing loop device");
+    let loop_device = if let Some(existing_device) = find_loop_device_for_file(&sparsefile) {
+        eprintln!("DEBUG: prepare_external_backup_resources - Using existing loop device: {}", existing_device);
+        Some(existing_device)
+    } else {
+        // Set up new loop device
+        eprintln!("DEBUG: prepare_external_backup_resources - Setting up new loop device");
+        eprintln!("DEBUG: prepare_external_backup_resources - Loop setup command: losetup --show --find {}", sparsefile);
+        match Command::new("losetup").arg("--show").arg("--find").arg(&sparsefile).output() {
+            Ok(output) if output.status.success() => {
+                let device = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                if device.is_empty() {
+                    eprintln!("DEBUG: prepare_external_backup_resources - Loop device setup returned empty string");
+                    cleanup_external_backup_resources(&smb_mount_point, is_smb_already_mounted, if newly_created { Some(&sparsefile) } else { None }, None, None, Some(false), credentials_file.as_deref());
+                    return Err("Failed to set up loop device: empty device name returned".to_string());
+                }
+                eprintln!("DEBUG: prepare_external_backup_resources - Loop device created: {}", device);
+                Some(device)
+            },
+            Ok(output) => {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                eprintln!("DEBUG: prepare_external_backup_resources - Loop device setup failed with exit code: {:?}, stderr: {}", output.status.code(), stderr);
+                cleanup_external_backup_resources(&smb_mount_point, is_smb_already_mounted, if newly_created { Some(&sparsefile) } else { None }, None, None, Some(false), credentials_file.as_deref());
+                return Err(format!("Failed to set up loop device with exit code: {:?}", output.status.code()));
+            },
+            Err(err) => {
+                eprintln!("DEBUG: prepare_external_backup_resources - Failed to set up loop device: {}", err);
+                eprintln!("Failed to set up loop device: {}", err);
+                cleanup_external_backup_resources(&smb_mount_point, is_smb_already_mounted, if newly_created { Some(&sparsefile) } else { None }, None, None, Some(false), credentials_file.as_deref());
+                return Err(format!("Failed to set up loop device: {}", err));
             }
-            eprintln!("DEBUG: prepare_external_backup_resources - Loop device created: {}", device);
-            Some(device)
-        },
-        Ok(output) => {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            eprintln!("DEBUG: prepare_external_backup_resources - Loop device setup failed with exit code: {:?}, stderr: {}", output.status.code(), stderr);
-            cleanup_external_backup_resources(&smb_mount_point, true, if newly_created { Some(&sparsefile) } else { None }, None, None, Some(false), credentials_file.as_deref());
-            return Err(format!("Failed to set up loop device with exit code: {:?}", output.status.code()));
-        },
-        Err(err) => {
-            eprintln!("DEBUG: prepare_external_backup_resources - Failed to set up loop device: {}", err);
-            eprintln!("Failed to set up loop device: {}", err);
-            cleanup_external_backup_resources(&smb_mount_point, true, if newly_created { Some(&sparsefile) } else { None }, None, None, Some(false), credentials_file.as_deref());
-            return Err(format!("Failed to set up loop device: {}", err));
         }
     };
 
@@ -571,13 +649,13 @@ fn prepare_external_backup_resources(smb_server: &str, smb_share: &str, smb_loca
                 Ok(status) => {
                     let code = status.code().unwrap_or(-1);
                     eprintln!("DEBUG: prepare_external_backup_resources - Failed to format loop device with exit code: {}", code);
-                    cleanup_external_backup_resources(&smb_mount_point, true, Some(&sparsefile), Some(&device), None, Some(false), credentials_file.as_deref());
+                    cleanup_external_backup_resources(&smb_mount_point, is_smb_already_mounted, Some(&sparsefile), Some(&device), None, Some(false), credentials_file.as_deref());
                     return Err(format!("Failed to format loop device as Btrfs with exit code: {}", code));
                 },
                 Err(err) => {
                     eprintln!("DEBUG: prepare_external_backup_resources - Failed to format loop device: {}", err);
                     eprintln!("Failed to format loop device as Btrfs: {}", err);
-                    cleanup_external_backup_resources(&smb_mount_point, true, Some(&sparsefile), Some(&device), None, Some(false), credentials_file.as_deref());
+                    cleanup_external_backup_resources(&smb_mount_point, is_smb_already_mounted, Some(&sparsefile), Some(&device), None, Some(false), credentials_file.as_deref());
                     return Err(format!("Failed to format loop device as Btrfs: {}", err));
                 }
             }
@@ -595,32 +673,40 @@ fn prepare_external_backup_resources(smb_server: &str, smb_share: &str, smb_loca
     if let Err(err) = create_mount_point(&sparsefile_mount_point) {
         eprintln!("DEBUG: prepare_external_backup_resources - Failed to create sparsefile mount point: {}", err);
         eprintln!("{}", err);
-        cleanup_external_backup_resources(&smb_mount_point, true, if newly_created { Some(&sparsefile) } else { None }, loop_device.as_deref(), None, None, credentials_file.as_deref());
+        cleanup_external_backup_resources(&smb_mount_point, is_smb_already_mounted, if newly_created { Some(&sparsefile) } else { None }, loop_device.as_deref(), None, None, credentials_file.as_deref());
         exit(1);
     }
 
-    // Mount the loop device
-    eprintln!("DEBUG: prepare_external_backup_resources - Mounting loop device to sparsefile mount point");
-    if let Some(device) = &loop_device {
-        eprintln!("DEBUG: prepare_external_backup_resources - Mount command: mount {} {}", device, sparsefile_mount_point);
-        let mount_result = Command::new("mount").arg(&device).arg(&sparsefile_mount_point).status();
-        match mount_result {
-            Ok(status) if status.success() => {
-                eprintln!("DEBUG: prepare_external_backup_resources - Loop device mounted successfully");
-            },
-            Ok(status) => {
-                let code = status.code().unwrap_or(-1);
-                eprintln!("DEBUG: prepare_external_backup_resources - Failed to mount loop device with exit code: {}", code);
-                cleanup_external_backup_resources(&smb_mount_point, true, if newly_created { Some(&sparsefile) } else { None }, Some(&device), Some(&sparsefile_mount_point), Some(false), credentials_file.as_deref());
-                return Err(format!("Failed to mount loop device with exit code: {}", code));
-            },
-            Err(err) => {
-                eprintln!("DEBUG: prepare_external_backup_resources - Failed to mount loop device: {}", err);
-                eprintln!("Failed to mount loop device: {}", err);
-                cleanup_external_backup_resources(&smb_mount_point, true, if newly_created { Some(&sparsefile) } else { None }, Some(&device), Some(&sparsefile_mount_point), Some(false), credentials_file.as_deref());
-                return Err(format!("Failed to mount loop device: {}", err));
+    // Check if sparsefile is already mounted
+    let is_sparsefile_already_mounted = is_mounted(&sparsefile_mount_point);
+    eprintln!("DEBUG: prepare_external_backup_resources - Is sparsefile already mounted: {}", is_sparsefile_already_mounted);
+    
+    if !is_sparsefile_already_mounted {
+        // Mount the loop device
+        eprintln!("DEBUG: prepare_external_backup_resources - Mounting loop device to sparsefile mount point");
+        if let Some(device) = &loop_device {
+            eprintln!("DEBUG: prepare_external_backup_resources - Mount command: mount {} {}", device, sparsefile_mount_point);
+            let mount_result = Command::new("mount").arg(&device).arg(&sparsefile_mount_point).status();
+            match mount_result {
+                Ok(status) if status.success() => {
+                    eprintln!("DEBUG: prepare_external_backup_resources - Loop device mounted successfully");
+                },
+                Ok(status) => {
+                    let code = status.code().unwrap_or(-1);
+                    eprintln!("DEBUG: prepare_external_backup_resources - Failed to mount loop device with exit code: {}", code);
+                    cleanup_external_backup_resources(&smb_mount_point, is_smb_already_mounted, if newly_created { Some(&sparsefile) } else { None }, loop_device.as_deref(), Some(&sparsefile_mount_point), Some(false), credentials_file.as_deref());
+                    return Err(format!("Failed to mount loop device with exit code: {}", code));
+                },
+                Err(err) => {
+                    eprintln!("DEBUG: prepare_external_backup_resources - Failed to mount loop device: {}", err);
+                    eprintln!("Failed to mount loop device: {}", err);
+                    cleanup_external_backup_resources(&smb_mount_point, is_smb_already_mounted, if newly_created { Some(&sparsefile) } else { None }, loop_device.as_deref(), Some(&sparsefile_mount_point), Some(false), credentials_file.as_deref());
+                    return Err(format!("Failed to mount loop device: {}", err));
+                }
             }
         }
+    } else {
+        eprintln!("DEBUG: prepare_external_backup_resources - Sparsefile is already mounted, skipping mount");
     }
     
     eprintln!("DEBUG: prepare_external_backup_resources - External backup resources prepared successfully");
@@ -632,6 +718,156 @@ fn prepare_external_backup_resources(smb_server: &str, smb_share: &str, smb_loca
         sparsefile_mount_point,
         credentials_file,
     })
+}
+
+/// List backup snapshots in the sparse file mount point
+fn list_backup_snapshots(mount_point: &str) -> std::result::Result<usize, String> {
+    let snapshots_dir = format!("{}/snapshots", mount_point);
+    
+    if !std::path::Path::new(&snapshots_dir).exists() {
+        println!("=== No snapshots directory found in backup location ===");
+        return Ok(0);
+    }
+    
+    println!("=== Backup snapshots in {} ===", mount_point);
+    
+    let mut total_snapshots = 0;
+    
+    // Read the snapshots directory to find subvolume directories
+    match std::fs::read_dir(&snapshots_dir) {
+        Ok(subvol_entries) => {
+            for subvol_entry in subvol_entries {
+                match subvol_entry {
+                    Ok(subvol_entry) => {
+                        let subvol_name = subvol_entry.file_name();
+                        let subvol_path = subvol_entry.path();
+                        
+                        if subvol_path.is_dir() {
+                            println!("  📁 Subvolume: {}", subvol_name.to_string_lossy());
+                            
+                            // List snapshots within this subvolume directory
+                            match std::fs::read_dir(&subvol_path) {
+                                Ok(snapshot_entries) => {
+                                    let mut subvol_snapshot_count = 0;
+                                    
+                                    for snapshot_entry in snapshot_entries {
+                                        match snapshot_entry {
+                                            Ok(snapshot_entry) => {
+                                                let snapshot_name = snapshot_entry.file_name();
+                                                let snapshot_path = snapshot_entry.path();
+                                                
+                                                if snapshot_path.is_dir() {
+                                                    // Check if this is a Btrfs subvolume
+                                                    match libbtrfsutil::is_subvolume(&snapshot_path) {
+                                                        Ok(true) => {
+                                                            // Get subvolume info for creation time
+                                                            match libbtrfsutil::subvolume_info(&snapshot_path) {
+                                                                Ok(info) => {
+                                                                    let created_time: DateTime<Utc> = info.created().into();
+                                                                    // Backup snapshots are always set as read-only
+                                                                    let is_readonly = " (read-only)";
+                                                                    
+                                                                    println!("    📸 {} - Created: {}{}",
+                                                                        snapshot_name.to_string_lossy(),
+                                                                        created_time.format("%Y-%m-%d %H:%M:%S UTC"),
+                                                                        is_readonly
+                                                                    );
+                                                                    subvol_snapshot_count += 1;
+                                                                },
+                                                                Err(e) => {
+                                                                    println!("    📸 {} (info unavailable: {})",
+                                                                        snapshot_name.to_string_lossy(), e);
+                                                                    subvol_snapshot_count += 1;
+                                                                }
+                                                            }
+                                                        },
+                                                        Ok(false) => {
+                                                            println!("    📁 {} (directory, not a subvolume)",
+                                                                snapshot_name.to_string_lossy());
+                                                        },
+                                                        Err(e) => {
+                                                            println!("    ❓ {} (error checking: {})",
+                                                                snapshot_name.to_string_lossy(), e);
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            Err(e) => {
+                                                eprintln!("DEBUG: Error reading snapshot entry: {}", e);
+                                            }
+                                        }
+                                    }
+                                    
+                                    println!("    └── {} snapshots in this subvolume", subvol_snapshot_count);
+                                    total_snapshots += subvol_snapshot_count;
+                                },
+                                Err(e) => {
+                                    println!("    ❌ Error reading snapshots: {}", e);
+                                }
+                            }
+                        }
+                    },
+                    Err(e) => {
+                        eprintln!("DEBUG: Error reading subvolume entry: {}", e);
+                    }
+                }
+            }
+        },
+        Err(e) => {
+            return Err(format!("Failed to read snapshots directory: {}", e));
+        }
+    }
+    
+    Ok(total_snapshots)
+}
+
+/// Find the most recent previous snapshot for incremental backup
+fn find_previous_snapshot(current_snapshot_path: &std::path::Path) -> Option<std::path::PathBuf> {
+    // Get the parent directory containing all snapshots
+    let snapshots_dir = current_snapshot_path.parent()?;
+    
+    // Get the current snapshot's creation time for comparison
+    let current_info = libbtrfsutil::subvolume_info(current_snapshot_path).ok()?;
+    let current_created = current_info.created();
+    
+    // Find the most recent snapshot that was created before the current one
+    let mut most_recent_previous: Option<(std::path::PathBuf, std::time::SystemTime)> = None;
+    
+    if let Ok(entries) = std::fs::read_dir(snapshots_dir) {
+        for entry in entries {
+            if let Ok(entry) = entry {
+                let path = entry.path();
+                
+                // Skip the current snapshot itself
+                if path == current_snapshot_path {
+                    continue;
+                }
+                
+                // Check if this is a Btrfs subvolume
+                if let Ok(true) = libbtrfsutil::is_subvolume(&path) {
+                    if let Ok(info) = libbtrfsutil::subvolume_info(&path) {
+                        let created = info.created();
+                        
+                        // Only consider snapshots created before the current one
+                        if created < current_created {
+                            match most_recent_previous {
+                                None => {
+                                    most_recent_previous = Some((path, created));
+                                },
+                                Some((_, prev_created)) => {
+                                    if created > prev_created {
+                                        most_recent_previous = Some((path, created));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    
+    most_recent_previous.map(|(path, _)| path)
 }
 
 impl Rule {
@@ -655,7 +891,11 @@ impl Rule {
     }
 
     pub fn snapshot_with_options(&self, force_run: bool) {
-        eprintln!("DEBUG: snapshot_with_options called with force_run={}", force_run);
+        self.snapshot_with_connection(force_run, None);
+    }
+
+    pub fn snapshot_with_connection(&self, force_run: bool, connection: Option<std::sync::Arc<zbus::Connection>>) {
+        eprintln!("DEBUG: snapshot_with_connection called with force_run={}, has_connection={}", force_run, connection.is_some());
         eprintln!("DEBUG: processing {} subvolumes", self.subvolumes.len());
         
         for subvol in &self.subvolumes {
@@ -666,7 +906,7 @@ impl Rule {
             );
             eprintln!("DEBUG: processing subvolume {} -> {}", subvol.path.display(), subvol.target_dir.display());
             
-            let ret = subvol.snapshot(self, force_run);
+            let ret = subvol.snapshot(self, force_run, connection.clone());
             if let Err(e) = ret {
                 log::error!(
                     "failed to create a snapshot from '{}': {}",
@@ -702,7 +942,7 @@ pub struct RuleSubvolume {
 }
 
 impl RuleSubvolume {
-    fn snapshot(&self, rule: &Rule, force_run: bool) -> anyhow::Result<()> {
+    fn snapshot(&self, rule: &Rule, force_run: bool, connection: Option<std::sync::Arc<zbus::Connection>>) -> anyhow::Result<()> {
         eprintln!("DEBUG: RuleSubvolume::snapshot called with force_run={}", force_run);
         eprintln!("DEBUG: rule.snapshot_on_battery={}", rule.snapshot_on_battery);
         eprintln!("DEBUG: is_power_available()={}", is_power_available());
@@ -800,7 +1040,40 @@ impl RuleSubvolume {
                 Ok(_) => {
                     eprintln!("DEBUG: create_butter_snapshot succeeded for {}", target_path.display());
                     
-                    // TODO: Implement actual backup send operation
+                    // Send snapshot to external backup if configured
+                    if let Some(ref resources) = external_backup_resources {
+                        eprintln!("DEBUG: Starting backup send operation to {}", resources.sparsefile_mount_point);
+                        
+                        // Find the most recent previous snapshot for incremental backup
+                        let parent_snapshot_path = find_previous_snapshot(&target_path);
+                        
+                        match crate::daemon::btrfs::fake_send_snapshot_to_sparsefile(
+                            &target_path,
+                            parent_snapshot_path.as_deref(),
+                            &Path::new(&resources.sparsefile_mount_point),
+                            connection.clone(),
+                        ) {
+                            Ok(_) => {
+                                eprintln!("DEBUG: Backup send completed successfully");
+                                
+                                // List all backup snapshots in the mount point
+                                eprintln!("DEBUG: Listing backup snapshots in mount point: {}", resources.sparsefile_mount_point);
+                                match list_backup_snapshots(&resources.sparsefile_mount_point) {
+                                    Ok(snapshot_count) => {
+                                        println!("=== Successfully listed {} backup snapshots ===", snapshot_count);
+                                    },
+                                    Err(e) => {
+                                        eprintln!("DEBUG: Failed to list backup snapshots: {}", e);
+                                        println!("Failed to list backup snapshots: {}", e);
+                                    }
+                                }
+                            },
+                            Err(e) => {
+                                eprintln!("DEBUG: Failed to send backup: {}", e);
+                                return Err(anyhow::anyhow!("Failed to send backup: {}", e));
+                            }
+                        }
+                    }
                     // if let Some(ref resources) = external_backup_resources {
                     //     let timestamp = Utc::now().format("%Y%m%d_%H%M%S").to_string();
                     //     let backup_file_name = format!("backup_{}.txt", timestamp);

@@ -27,4 +27,8 @@ trait Butter1 {
     fn delete_rule(&self, rule: &Rule) -> zbus::Result<()>;
     fn create_rule(&self, rule: &Rule) -> zbus::Result<()>;
     fn run_rule_now(&self, rule: &Rule) -> zbus::Result<()>;
+    
+    /// Signal for backup progress updates
+    #[dbus_proxy(signal)]
+    fn backup_progress(&self, backup_path: &str, bytes_transferred: u64, transfer_rate_mb: f64, completed: bool);
 }
