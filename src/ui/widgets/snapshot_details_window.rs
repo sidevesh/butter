@@ -32,6 +32,8 @@ mod imp {
         #[template_child]
         pub pre_hook_executed_label: TemplateChild<gtk::Label>,
         #[template_child]
+        pub pre_hook_command_label: TemplateChild<gtk::Label>,
+        #[template_child]
         pub pre_hook_exit_code_label: TemplateChild<gtk::Label>,
         #[template_child]
         pub pre_hook_timestamp_label: TemplateChild<gtk::Label>,
@@ -44,6 +46,8 @@ mod imp {
         pub post_hook_section: TemplateChild<gtk::Box>,
         #[template_child]
         pub post_hook_executed_label: TemplateChild<gtk::Label>,
+        #[template_child]
+        pub post_hook_command_label: TemplateChild<gtk::Label>,
         #[template_child]
         pub post_hook_exit_code_label: TemplateChild<gtk::Label>,
         #[template_child]
@@ -169,6 +173,13 @@ impl SnapshotDetailsWindow {
             imp.pre_hook_section.set_visible(true);
             imp.pre_hook_executed_label.set_text(&gettext("Yes"));
             
+            // Set the command that was executed
+            if !pre_hook.command.is_empty() {
+                imp.pre_hook_command_label.set_text(&pre_hook.command);
+            } else {
+                imp.pre_hook_command_label.set_text(&gettext("Unknown"));
+            }
+            
             if let Some(exit_code) = pre_hook.exit_code {
                 imp.pre_hook_exit_code_label.set_text(&exit_code.to_string());
                 if exit_code == 0 {
@@ -202,6 +213,13 @@ impl SnapshotDetailsWindow {
             has_hooks = true;
             imp.post_hook_section.set_visible(true);
             imp.post_hook_executed_label.set_text(&gettext("Yes"));
+            
+            // Set the command that was executed
+            if !post_hook.command.is_empty() {
+                imp.post_hook_command_label.set_text(&post_hook.command);
+            } else {
+                imp.post_hook_command_label.set_text(&gettext("Unknown"));
+            }
             
             if let Some(exit_code) = post_hook.exit_code {
                 imp.post_hook_exit_code_label.set_text(&exit_code.to_string());

@@ -978,8 +978,11 @@ impl RuleSubvolume {
                 pre_hook_info.executed = true;
                 pre_hook_info.timestamp = Some(Utc::now());
                 
+                let command_str = format!("{} {} {}", rule.pre_snapshot, self.path.display(), target_path.display());
+                pre_hook_info.command = command_str.clone();
+                
                 let mut cmd = std::process::Command::new("sh");
-                cmd.arg("-c").arg(format!("{} {} {}", rule.pre_snapshot, self.path.display(), target_path.display()));
+                cmd.arg("-c").arg(command_str);
                 let res = cmd.output();
                 match res {
                     Ok(output) => {
@@ -1168,8 +1171,11 @@ impl RuleSubvolume {
                         post_hook_info.executed = true;
                         post_hook_info.timestamp = Some(Utc::now());
                         
+                        let command_str = format!("{} {} {}", rule.post_snapshot, self.path.display(), target_path.display());
+                        post_hook_info.command = command_str.clone();
+                        
                         let mut cmd = std::process::Command::new("sh");
-                        cmd.arg("-c").arg(format!("{} {} {}", rule.post_snapshot, self.path.display(), target_path.display()));
+                        cmd.arg("-c").arg(command_str);
                         let res = cmd.output();
                         match res {
                             Ok(output) => {

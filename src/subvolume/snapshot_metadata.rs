@@ -12,6 +12,9 @@ use chrono::{DateTime, Utc};
 pub struct HookExecutionInfo {
     /// Whether the hook was executed
     pub executed: bool,
+    /// The actual command that was executed
+    #[serde(default)]
+    pub command: String,
     /// Exit code of the hook script
     pub exit_code: Option<i32>,
     /// Standard output from the hook script
@@ -26,6 +29,7 @@ impl Default for HookExecutionInfo {
     fn default() -> Self {
         Self {
             executed: false,
+            command: String::new(),
             exit_code: None,
             stdout: String::new(),
             stderr: String::new(),

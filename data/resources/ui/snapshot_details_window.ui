@@ -118,6 +118,19 @@
                           </object>
                         </child>
                         <child>
+                          <object class="AdwActionRow">
+                            <property name="title" translatable="yes">Command</property>
+                            <child type="suffix">
+                              <object class="GtkLabel" id="pre_hook_command_label">
+                                <property name="selectable">true</property>
+                                <property name="wrap">true</property>
+                                <property name="wrap-mode">word-char</property>
+                                <property name="max-width-chars">50</property>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+                        <child>
                           <object class="AdwExpanderRow">
                             <property name="title" translatable="yes">Standard Output</property>
                             <child>
@@ -194,6 +207,19 @@
                             <child type="suffix">
                               <object class="GtkLabel" id="post_hook_executed_label">
                                 <property name="selectable">true</property>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+                        <child>
+                          <object class="AdwActionRow">
+                            <property name="title" translatable="yes">Command</property>
+                            <child type="suffix">
+                              <object class="GtkLabel" id="post_hook_command_label">
+                                <property name="selectable">true</property>
+                                <property name="wrap">true</property>
+                                <property name="wrap-mode">word-char</property>
+                                <property name="max-width-chars">50</property>
                               </object>
                             </child>
                           </object>
