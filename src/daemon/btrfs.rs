@@ -143,7 +143,7 @@ pub fn read_all_mounted_btrfs_fs() -> io::Result<Vec<Filesystem>> {
 }
 
 /// Create a regular snapshot, save butter specific metadata, conditionally make it read-only
-pub fn create_butter_snapshot(src_mnt: &Path, dst_mnt: &Path, readonly: bool, pre_hook_info: Option<HookExecutionInfo>) -> io::Result<()> {
+pub fn create_butter_snapshot(src_mnt: &Path, dst_mnt: &Path, readonly: bool, pre_hook_info: Option<HookExecutionInfo>, schedule_uuid: Option<Uuid>) -> io::Result<()> {
     eprintln!("DEBUG: create_butter_snapshot called with src={}, dst={}", src_mnt.display(), dst_mnt.display());
     
     let src_subvol_path = libbtrfsutil::subvolume_path(src_mnt).or_else(|e| Err(e.os_error()))?;
@@ -169,6 +169,7 @@ pub fn create_butter_snapshot(src_mnt: &Path, dst_mnt: &Path, readonly: bool, pr
         uuid: libbtrfsutil::subvolume_info(dst_mnt)
             .or_else(|e| Err(e.os_error()))?
             .uuid(),
+        schedule_uuid,
         pre_snapshot_hook: pre_hook_info.unwrap_or_default(),
         post_snapshot_hook: Default::default(),
     };

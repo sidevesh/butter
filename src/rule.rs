@@ -8,13 +8,15 @@ use std::{cmp, fs, io::{Result, ErrorKind, Read}, os::unix::prelude::OsStrExt, o
 use chrono::{DateTime, Datelike, NaiveDateTime, Timelike, Utc};
 use log;
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::{config, daemon::btrfs::{create_butter_snapshot, update_snapshot_post_hook_metadata}, subvolume::{SnapshotMetadata, HookExecutionInfo}};
 
 use self::name::RandomName;
 
-#[derive(Debug, Default, Clone, Serialize, Deserialize, zvariant::Type)]
+#[derive(Debug, Clone, Serialize, Deserialize, zvariant::Type)]
 pub struct Rule {
+    pub uuid: Uuid,
     pub path: PathBuf,
     pub is_enabled: bool,
     pub keep_hourly: u32,
@@ -36,10 +38,39 @@ pub struct Rule {
     pub post_prune: String,
 }
 
+impl Default for Rule {
+    fn default() -> Self {
+        Self {
+            uuid: Uuid::new_v4(),
+            path: PathBuf::default(),
+            is_enabled: bool::default(),
+            keep_hourly: u32::default(),
+            keep_daily: u32::default(),
+            keep_weekly: u32::default(),
+            keep_monthly: u32::default(),
+            keep_yearly: u32::default(),
+            subvolumes: Vec::default(),
+            snapshot_on_battery: bool::default(),
+            prune_on_battery: bool::default(),
+            smb_server: String::default(),
+            smb_share: String::default(),
+            smb_location: String::default(),
+            smb_username: String::default(),
+            smb_password: String::default(),
+            pre_snapshot: String::default(),
+            post_snapshot: String::default(),
+            pre_prune: String::default(),
+            post_prune: String::default(),
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct RuleJson {
     #[serde(skip_serializing, skip_deserializing)]
     pub path: PathBuf,
+    #[serde(default = "Uuid::new_v4")]
+    pub uuid: Uuid,
     pub is_enabled: bool,
     #[serde(default, skip_serializing_if = "is_default")]
     pub keep_hourly: u32,
@@ -81,6 +112,7 @@ impl From<Rule> for RuleJson {
     fn from(e: Rule) -> Self {
         Self {
             path: e.path,
+            uuid: e.uuid,
             is_enabled: e.is_enabled,
             keep_hourly: e.keep_hourly,
             keep_daily: e.keep_daily,
@@ -107,6 +139,7 @@ impl From<RuleJson> for Rule {
     fn from(e: RuleJson) -> Self {
         Self {
             path: e.path,
+            uuid: e.uuid,
             is_enabled: e.is_enabled,
             keep_hourly: e.keep_hourly,
             keep_daily: e.keep_daily,
@@ -1039,7 +1072,7 @@ impl RuleSubvolume {
             };
             
             eprintln!("DEBUG: about to call create_butter_snapshot with source={}, target={}", self.path.display(), target_path.display());
-            match create_butter_snapshot(&self.path, &target_path, true, Some(pre_hook_info.clone())) {
+            match create_butter_snapshot(&self.path, &target_path, true, Some(pre_hook_info.clone()), Some(rule.uuid)) {
                 Ok(_) => {
                     eprintln!("DEBUG: create_butter_snapshot succeeded for {}", target_path.display());
                     

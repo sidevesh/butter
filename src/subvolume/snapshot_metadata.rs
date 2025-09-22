@@ -45,6 +45,9 @@ pub struct SnapshotMetadata {
     pub created_from: PathBuf,
     /// subvolume's UUID
     pub uuid: Uuid,
+    /// UUID of the schedule that created this snapshot
+    #[serde(default)]
+    pub schedule_uuid: Option<Uuid>,
     /// Pre-snapshot hook execution information
     #[serde(default)]
     pub pre_snapshot_hook: HookExecutionInfo,
