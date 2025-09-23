@@ -84,7 +84,7 @@
   </template>
 
   <object class="GtkPopover" id="progress_popover">
-    <property name="width_request">300</property>
+    <property name="width_request">350</property>
     <property name="autohide">true</property>
     <child>
       <object class="GtkBox">
@@ -98,7 +98,7 @@
         <child>
           <object class="GtkBox">
             <property name="orientation">vertical</property>
-            <property name="spacing">8</property>
+            <property name="spacing">6</property>
             
             <child>
               <object class="GtkLabel" id="schedule_name_label">
@@ -117,7 +117,7 @@
                     <property name="name">progress</property>
                     <property name="child">
                       <object class="GtkBox">
-                        <property name="orientation">horizontal</property>
+                        <property name="orientation">vertical</property>
                         <property name="spacing">8</property>
                         <property name="halign">fill</property>
                         
@@ -132,6 +132,7 @@
                         <child>
                           <object class="GtkLabel" id="progress_percentage">
                             <property name="label">0%</property>
+                            <property name="halign">start</property>
                             <style>
                               <class name="monospace"/>
                             </style>

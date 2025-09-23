@@ -6,7 +6,7 @@ use crate::filesystem::GFilesystem;
 use crate::{config, ui::prelude::*};
 
 use super::store::Store;
-use super::widgets::{AppWindow, ScheduleView, SnapshotView};
+use super::widgets::{AppWindow, ScheduleView, GroupedSnapshotView};
 
 mod imp {
     use glib::{ParamSpec, ParamSpecObject, Value};
@@ -102,7 +102,7 @@ impl Application {
         let view_stack = window.view_stack();
         let header_bar = window.header_bar();
 
-        let snapshot_page = view_stack.add(&SnapshotView::new(self.store()));
+        let snapshot_page = view_stack.add(&GroupedSnapshotView::new(self.store()));
         snapshot_page.set_name(Some("snapshot"));
         snapshot_page.set_title(Some(gettext("Snapshot").as_str()));
         snapshot_page.set_icon_name(Some("edit-copy-symbolic"));

@@ -1,6 +1,7 @@
 use gtk::subclass::prelude::*;
 use gtk::{glib, prelude::*, CompositeTemplate};
 use gettext::gettext;
+use chrono::{DateTime, Local};
 
 use crate::subvolume::{GSubvolume, SnapshotMetadata};
 
@@ -16,8 +17,6 @@ mod imp {
     #[derive(CompositeTemplate, Default)]
     #[template(resource = "/org/zhangyuannie/butter/ui/snapshot_details_window.ui")]
     pub struct SnapshotDetailsWindow {
-        #[template_child]
-        pub snapshot_name_label: TemplateChild<gtk::Label>,
         #[template_child]
         pub snapshot_path_label: TemplateChild<gtk::Label>,
         #[template_child]
@@ -133,9 +132,15 @@ impl SnapshotDetailsWindow {
         let subvolume = self.subvolume();
 
         // Set basic snapshot information
-        imp.snapshot_name_label.set_text(&subvolume.name());
         imp.snapshot_path_label.set_text(&subvolume.subvol_path().to_string_lossy());
-        imp.snapshot_created_label.set_text(&subvolume.created().format("%c").unwrap());
+        
+        let unix_time = subvolume.created().to_unix();
+        if let Some(dt) = DateTime::from_timestamp(unix_time, 0) {
+            let local_time = dt.with_timezone(&Local);
+            imp.snapshot_created_label.set_text(&local_time.format("%b %d, %Y at %I:%M %p").to_string());
+        } else {
+            imp.snapshot_created_label.set_text("Unknown");
+        }
         
         if let Some(parent) = subvolume.parent() {
             imp.snapshot_source_label.set_text(&parent.subvol_path().to_string_lossy());
@@ -192,8 +197,8 @@ impl SnapshotDetailsWindow {
             }
             
             if let Some(timestamp) = pre_hook.timestamp {
-                let local_time = timestamp.with_timezone(&chrono::Local);
-                imp.pre_hook_timestamp_label.set_text(&local_time.format("%c").to_string());
+                let local_time = timestamp.with_timezone(&Local);
+                imp.pre_hook_timestamp_label.set_text(&local_time.format("%b %d, %Y at %I:%M %p").to_string());
             } else {
                 imp.pre_hook_timestamp_label.set_text(&gettext("Unknown"));
             }
@@ -233,8 +238,8 @@ impl SnapshotDetailsWindow {
             }
             
             if let Some(timestamp) = post_hook.timestamp {
-                let local_time = timestamp.with_timezone(&chrono::Local);
-                imp.post_hook_timestamp_label.set_text(&local_time.format("%c").to_string());
+                let local_time = timestamp.with_timezone(&Local);
+                imp.post_hook_timestamp_label.set_text(&local_time.format("%b %d, %Y at %I:%M %p").to_string());
             } else {
                 imp.post_hook_timestamp_label.set_text(&gettext("Unknown"));
             }

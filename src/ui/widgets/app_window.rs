@@ -3,7 +3,7 @@ use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gio, glib};
 
-use super::{AppHeaderBar, SnapshotView};
+use super::{AppHeaderBar, GroupedSnapshotView};
 
 mod imp {
     use super::*;
@@ -127,7 +127,7 @@ impl AppWindow {
         self.imp().view_stack.get()
     }
 
-    pub fn snapshot_view(&self) -> SnapshotView {
+    pub fn snapshot_view(&self) -> GroupedSnapshotView {
         self.view_stack()
             .child_by_name("snapshot")
             .unwrap()

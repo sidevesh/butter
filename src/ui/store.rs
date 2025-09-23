@@ -207,6 +207,10 @@ impl Store {
         &self.imp().rules
     }
 
+    pub fn rules(&self) -> &gio::ListStore {
+        &self.imp().rules
+    }
+
     pub fn refresh_rules(&self) -> anyhow::Result<()> {
         let mut rules = self.butterd()?.list_rules()?;
         rules.sort_by(|a, b| a.path.cmp(&b.path));

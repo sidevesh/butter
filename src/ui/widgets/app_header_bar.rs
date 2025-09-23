@@ -299,7 +299,7 @@ mod imp {
                 
                 // Get current time for completion timestamp
                 let now = chrono::Local::now();
-                let completion_time = now.format("%I:%M %p on %B %d").to_string();
+                let completion_time = now.format("%I:%M %p on %b %d").to_string();
                 *backup_completion_time.borrow_mut() = Some(completion_time.clone());
                 
                 // Hide progress icon and show check icon

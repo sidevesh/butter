@@ -18,6 +18,8 @@ mod snapshot_creation_window;
 pub use snapshot_creation_window::SnapshotCreationWindow;
 mod snapshot_view;
 pub use snapshot_view::SnapshotView;
+mod grouped_snapshot_view;
+pub use grouped_snapshot_view::GroupedSnapshotView;
 mod snapshot_details_window;
 pub use snapshot_details_window::SnapshotDetailsWindow;
 mod circular_progress;

@@ -10,6 +10,7 @@ use std::{
 };
 
 use gtk::{glib, subclass::prelude::*};
+use chrono::{DateTime, Local};
 use uuid::Uuid;
 
 use crate::subvolume::{Subvolume, SnapshotMetadata};
@@ -153,7 +154,15 @@ impl GSubvolume {
             Attribute::ParentPath => self.parent().map_or("".to_string(), |parent| {
                 parent.subvol_path().to_string_lossy().to_string()
             }),
-            Attribute::Created => self.created().format("%c").unwrap().into(),
+            Attribute::Created => {
+                let unix_time = self.created().to_unix();
+                if let Some(dt) = DateTime::from_timestamp(unix_time, 0) {
+                    let local_time = dt.with_timezone(&Local);
+                    local_time.format("%b %d, %Y at %I:%M %p").to_string()
+                } else {
+                    "Unknown".to_string()
+                }
+            },
             Attribute::Uuid => self.uuid().to_string(),
         }
     }

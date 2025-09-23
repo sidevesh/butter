@@ -11,6 +11,7 @@
     <file compressed="true" preprocess="xml-stripblanks">ui/snapshot_details_window.ui</file>
     <file compressed="true" preprocess="xml-stripblanks">ui/snapshot_rename_popover.ui</file>
     <file compressed="true" preprocess="xml-stripblanks">ui/snapshot_view.ui</file>
+    <file compressed="true" preprocess="xml-stripblanks">ui/grouped_snapshot_view.ui</file>
     <file compressed="true" preprocess="xml-stripblanks">ui/subvolume_label_cell.ui</file>
     <file compressed="true">style.css</file>
   </gresource>
