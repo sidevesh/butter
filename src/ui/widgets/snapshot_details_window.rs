@@ -25,6 +25,10 @@ mod imp {
         pub snapshot_source_label: TemplateChild<gtk::Label>,
         #[template_child]
         pub snapshot_uuid_label: TemplateChild<gtk::Label>,
+        #[template_child]
+        pub snapshot_run_uuid_label: TemplateChild<gtk::Label>,
+        #[template_child]
+        pub snapshot_schedule_uuid_label: TemplateChild<gtk::Label>,
         
         #[template_child]
         pub pre_hook_section: TemplateChild<gtk::Box>,
@@ -149,6 +153,24 @@ impl SnapshotDetailsWindow {
         }
         
         imp.snapshot_uuid_label.set_text(&subvolume.uuid().to_string());
+
+        // Set run UUID and schedule UUID if available
+        if let Some(metadata) = subvolume.snapshot_metadata() {
+            if let Some(run_uuid) = metadata.run_id {
+                imp.snapshot_run_uuid_label.set_text(&run_uuid.to_string());
+            } else {
+                imp.snapshot_run_uuid_label.set_text(&gettext("Not available"));
+            }
+            
+            if let Some(schedule_uuid) = metadata.schedule_uuid {
+                imp.snapshot_schedule_uuid_label.set_text(&schedule_uuid.to_string());
+            } else {
+                imp.snapshot_schedule_uuid_label.set_text(&gettext("Not available"));
+            }
+        } else {
+            imp.snapshot_run_uuid_label.set_text(&gettext("Not available"));
+            imp.snapshot_schedule_uuid_label.set_text(&gettext("Not available"));
+        }
 
         // Get and display hook information
         if let Some(metadata) = subvolume.snapshot_metadata() {

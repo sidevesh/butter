@@ -192,9 +192,17 @@ impl GroupedSnapshotView {
             }
         }
         
-        // Group snapshots by schedule_uuid and run_id
+        // Group snapshots by schedule_uuid and run_id, and collect unscheduled snapshots
+        let mut unscheduled_snapshots: Vec<GSubvolume> = Vec::new();
+        
         for i in 0..store.model().n_items() {
             if let Some(subvolume) = store.model().item(i).and_then(|s| s.downcast::<GSubvolume>().ok()) {
+                // Only include actual snapshots (those with a parent_uuid)
+                // Skip root subvolumes that aren't snapshots of anything
+                if subvolume.parent_uuid().is_none() {
+                    continue;
+                }
+                
                 if let Some(metadata) = subvolume.snapshot_metadata() {
                     if let (Some(schedule_uuid), Some(run_id)) = (metadata.schedule_uuid, metadata.run_id) {
                         snapshot_groups
@@ -203,7 +211,13 @@ impl GroupedSnapshotView {
                             .entry(run_id)
                             .or_insert_with(Vec::new)
                             .push(subvolume);
+                    } else {
+                        // Snapshot has metadata but no schedule info - it's unscheduled
+                        unscheduled_snapshots.push(subvolume);
                     }
+                } else {
+                    // Snapshot has no metadata - it's unscheduled
+                    unscheduled_snapshots.push(subvolume);
                 }
             }
         }
@@ -283,16 +297,29 @@ impl GroupedSnapshotView {
         // Store groups
         imp.groups.replace(groups.clone());
         
-        // Show empty state if no groups
-        if groups.is_empty() {
+        // Show empty state if no groups and no unscheduled snapshots
+        if groups.is_empty() && unscheduled_snapshots.is_empty() {
             imp.main_stack.set_visible_child(&*imp.empty_state);
             return;
         }
         
-        // Build UI for groups
+        // Build UI for scheduled groups
         for group in groups {
             let schedule_box = self.create_schedule_group_widget(&group);
             imp.content_box.append(&schedule_box);
+        }
+        
+        // Add unscheduled snapshots section if there are any
+        if !unscheduled_snapshots.is_empty() {
+            // Sort unscheduled snapshots by creation time (newest first)
+            unscheduled_snapshots.sort_by(|a, b| {
+                let a_time = a.created().to_unix();
+                let b_time = b.created().to_unix();
+                b_time.cmp(&a_time)
+            });
+            
+            let unscheduled_section = self.create_unscheduled_section(&unscheduled_snapshots);
+            imp.content_box.append(&unscheduled_section);
         }
         
         imp.main_stack.set_visible_child(&*imp.scrolled_window);
@@ -344,6 +371,95 @@ impl GroupedSnapshotView {
             let run_widget = self.create_run_widget(run);
             content_box.append(&run_widget);
         }
+        
+        // Track expanded state
+        let expanded = std::rc::Rc::new(std::cell::Cell::new(true));
+        
+        // Connect click handler for toggle
+        let content_box_weak = glib::object::ObjectExt::downgrade(&content_box);
+        let arrow_icon_weak = glib::object::ObjectExt::downgrade(&arrow_icon);
+        let expanded_clone = expanded.clone();
+        header_button.connect_clicked(move |_| {
+            if let (Some(content_box), Some(arrow_icon)) = (content_box_weak.upgrade(), arrow_icon_weak.upgrade()) {
+                let is_expanded = expanded_clone.get();
+                content_box.set_visible(!is_expanded);
+                expanded_clone.set(!is_expanded);
+                
+                // Update arrow direction
+                let icon_name = if is_expanded {
+                    "pan-end-symbolic"
+                } else {
+                    "pan-down-symbolic"
+                };
+                arrow_icon.set_from_icon_name(Some(icon_name));
+            }
+        });
+        
+        main_box.append(&header_button);
+        main_box.append(&content_box);
+        
+        main_box.upcast()
+    }
+    
+    fn create_unscheduled_section(&self, snapshots: &[GSubvolume]) -> gtk::Widget {
+        let main_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        
+        // Create the header with line and arrow
+        let header_button = gtk::Button::new();
+        header_button.add_css_class("flat");
+        header_button.set_hexpand(true);
+        
+        let header_box = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        header_box.set_margin_top(12);
+        header_box.set_margin_bottom(12);
+        header_box.set_margin_start(12);
+        header_box.set_margin_end(12);
+        
+        // Title label
+        let title_label = gtk::Label::new(Some(&gettext("Manual Snapshots")));
+        title_label.set_halign(gtk::Align::Start);
+        title_label.add_css_class("title-3");
+        
+        // Separator line
+        let separator = gtk::Separator::new(gtk::Orientation::Horizontal);
+        separator.set_hexpand(true);
+        separator.set_valign(gtk::Align::Center);
+        separator.set_margin_start(12);
+        separator.set_margin_end(12);
+        
+        // Arrow icon
+        let arrow_icon = gtk::Image::from_icon_name("pan-down-symbolic");
+        arrow_icon.set_valign(gtk::Align::Center);
+        
+        header_box.append(&title_label);
+        header_box.append(&separator);
+        header_box.append(&arrow_icon);
+        
+        header_button.set_child(Some(&header_box));
+        
+        // Content box for snapshots (initially visible)
+        let content_box = gtk::Box::new(gtk::Orientation::Vertical, 12);
+        content_box.set_margin_top(12);
+        content_box.set_margin_bottom(24);
+        
+        // Create snapshots grid
+        let snapshots_grid = gtk::FlowBox::new();
+        snapshots_grid.set_max_children_per_line(4);
+        snapshots_grid.set_min_children_per_line(1);
+        snapshots_grid.set_row_spacing(8);
+        snapshots_grid.set_column_spacing(8);
+        snapshots_grid.set_selection_mode(gtk::SelectionMode::Single);
+        snapshots_grid.set_homogeneous(false);
+        snapshots_grid.set_halign(gtk::Align::Start);
+        snapshots_grid.set_margin_start(24);
+        snapshots_grid.set_margin_end(12);
+        
+        for snapshot in snapshots {
+            let card = self.create_snapshot_card(snapshot);
+            snapshots_grid.append(&card);
+        }
+        
+        content_box.append(&snapshots_grid);
         
         // Track expanded state
         let expanded = std::rc::Rc::new(std::cell::Cell::new(true));
@@ -466,7 +582,8 @@ impl GroupedSnapshotView {
         let subvol_name = if let Some(parent) = snapshot.parent() {
             parent.name().to_string()
         } else {
-            "Unknown subvolume".to_string()
+            // Fallback: use the snapshot's own name if no parent
+            format!("Orphaned: {}", snapshot.name())
         };
         let name_label = gtk::Label::new(Some(&subvol_name));
         name_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
@@ -503,9 +620,6 @@ impl GroupedSnapshotView {
         
         // Show Info
         menu_model.append(Some(&gettext("Show Info")), Some("snapshot.show-info"));
-        
-        // Rename
-        menu_model.append(Some(&gettext("Rename…")), Some("snapshot.rename"));
         
         // Delete
         menu_model.append(Some(&gettext("Delete")), Some("snapshot.delete"));
@@ -544,14 +658,6 @@ impl GroupedSnapshotView {
         }));
         action_group.add_action(&show_info_action);
         
-        // Rename action
-        let rename_action = gio::SimpleAction::new("rename", None);
-        let snapshot_clone = snapshot.clone();
-        rename_action.connect_activate(glib::clone!(@weak card, @weak self as view => move |_, _| {
-            view.show_rename_dialog(&snapshot_clone);
-        }));
-        action_group.add_action(&rename_action);
-        
         // Delete action
         let delete_action = gio::SimpleAction::new("delete", None);
         let snapshot_clone = snapshot.clone();
@@ -581,20 +687,19 @@ impl GroupedSnapshotView {
         win.present();
     }
     
-    fn show_rename_dialog(&self, _snapshot: &GSubvolume) {
-        // TODO: Implement rename dialog
-        println!("Rename not implemented yet");
-    }
-    
     fn delete_snapshot(&self, snapshot: &GSubvolume) {
         let store = self.imp().store();
         
-        // Get the snapshot path
-        let path = snapshot.subvol_path().to_path_buf();
-        
-        // Delete the snapshot
-        if let Err(e) = store.delete_snapshots(&[path]) {
-            eprintln!("Failed to delete snapshot: {}", e);
+        // Get the snapshot mount path (daemon expects mount paths, not subvolume paths)
+        if let Some(mount_path) = snapshot.mount_path() {
+            let path = mount_path.to_path_buf();
+            
+            // Delete the snapshot
+            if let Err(e) = store.delete_snapshots(&[path]) {
+                eprintln!("Failed to delete snapshot: {}", e);
+            }
+        } else {
+            eprintln!("Failed to delete snapshot: no mount path available");
         }
     }
 }

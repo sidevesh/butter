@@ -92,7 +92,14 @@ impl GSubvolume {
     }
 
     pub fn name(&self) -> Cow<str> {
-        self.subvol_path().file_name().unwrap().to_string_lossy()
+        self.subvol_path()
+            .file_name()
+            .map(|name| name.to_string_lossy())
+            .unwrap_or_else(|| {
+                // Fallback to the full path if there's no filename component
+                // This can happen for root subvolumes or malformed paths
+                self.subvol_path().to_string_lossy()
+            })
     }
 
     pub fn subvol_path(&self) -> &Path {
