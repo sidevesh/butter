@@ -163,6 +163,10 @@ impl GroupedSnapshotView {
         let imp = self.imp();
         let store = self.imp().store();
         
+        // Save current scroll position before clearing content
+        let vadj = imp.scrolled_window.vadjustment();
+        let saved_scroll_position = vadj.value();
+        
         // Clear existing content
         while let Some(child) = imp.content_box.first_child() {
             imp.content_box.remove(&child);
@@ -323,6 +327,12 @@ impl GroupedSnapshotView {
         }
         
         imp.main_stack.set_visible_child(&*imp.scrolled_window);
+        
+        // Restore scroll position after the UI is rebuilt
+        // Use glib::idle_add_local to ensure the scroll position is set after the UI is fully rendered
+        glib::idle_add_local_once(move || {
+            vadj.set_value(saved_scroll_position);
+        });
     }
     
     fn create_schedule_group_widget(&self, group: &ScheduleGroup) -> gtk::Widget {

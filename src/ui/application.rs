@@ -59,6 +59,14 @@ mod imp {
             self.parent_activate();
             self.obj().build_ui();
         }
+
+        fn startup(&self) {
+            self.parent_startup();
+            
+            // Set up application to quit when last window closes
+            let app = self.obj();
+            app.set_property("register-session", true);
+        }
     }
     impl GtkApplicationImpl for Application {}
     impl AdwApplicationImpl for Application {}
@@ -153,6 +161,19 @@ impl Application {
         }
 
         window.present();
+
+        // Connect to the window's close-request signal to ensure proper application quit
+        let app_weak = glib::WeakRef::new();
+        app_weak.set(Some(self));
+        window.connect_close_request(move |_| {
+            if let Some(app) = app_weak.upgrade() {
+                // Check if this is the last window, if so quit the application
+                if app.windows().len() <= 1 {
+                    app.quit();
+                }
+            }
+            glib::Propagation::Proceed
+        });
 
         let about_action = gio::SimpleAction::new("about", None);
         about_action.connect_activate(move |_, _| {

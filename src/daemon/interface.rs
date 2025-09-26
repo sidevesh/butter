@@ -13,7 +13,7 @@ use crate::{
     write_as_json,
 };
 
-use super::btrfs;
+use crate::daemon::btrfs::{self, send_deletion_progress_signal};
 
 #[derive(DBusError, Debug)]
 #[dbus_error(prefix = "org.zhangyuannie.Butter1")]
@@ -102,15 +102,72 @@ impl Service<'static> {
         mnts: Vec<PathBuf>,
     ) -> Result<(), Error> {
         self.check_authorization(&hdr, SUBVOLUME_AID).await?;
-        for mnt in mnts {
+        
+        // Validation first
+        for mnt in &mnts {
             if mnt.is_relative() {
                 return Err(Error::ClientError("path must be absolute".to_string()));
             }
-            libbtrfsutil::DeleteSubvolumeOptions::new()
-                .recursive(true)
-                .delete(mnt)
-                .context("failed to delete subvolume")?;
         }
+        
+        // Spawn deletion task asynchronously with progress reporting
+        let connection = std::sync::Arc::new(self.conn.clone());
+        let mnts_clone = mnts.clone();
+        tokio::task::spawn_blocking(move || {
+            let total_items = mnts_clone.len() as u32;
+            
+            for (index, mnt) in mnts_clone.iter().enumerate() {
+                let current_item = (index + 1) as u32;
+                let snapshot_path = mnt.to_string_lossy().to_string();
+                
+                // Send progress update before deletion
+                let conn = connection.clone();
+                let snapshot_path_progress = snapshot_path.clone();
+                if let Ok(rt) = tokio::runtime::Runtime::new() {
+                    let _ = rt.block_on(async {
+                        send_deletion_progress_signal(
+                            &conn,
+                            &snapshot_path_progress,
+                            current_item,
+                            total_items,
+                            false,
+                            true, // assume success initially
+                            "",
+                        ).await
+                    });
+                }
+                
+                // Perform the actual deletion
+                let result = libbtrfsutil::DeleteSubvolumeOptions::new()
+                    .recursive(true)
+                    .delete(mnt);
+                
+                let (success, error_msg) = match result {
+                    Ok(_) => (true, "".to_string()),
+                    Err(e) => {
+                        eprintln!("failed to delete '{}': {}", mnt.display(), e);
+                        (false, format!("failed to delete '{}': {}", mnt.display(), e))
+                    }
+                };
+                
+                // Send progress update after deletion attempt
+                let conn = connection.clone();
+                if let Ok(rt) = tokio::runtime::Runtime::new() {
+                    let _ = rt.block_on(async {
+                        send_deletion_progress_signal(
+                            &conn,
+                            &snapshot_path,
+                            current_item,
+                            total_items,
+                            current_item == total_items, // completed when we're on the last item
+                            success,
+                            &error_msg,
+                        ).await
+                    });
+                }
+            }
+        });
+        
         Ok(())
     }
 
@@ -307,5 +364,17 @@ impl Service<'static> {
         bytes_transferred: u64,
         transfer_rate_mb: f64,
         completed: bool,
+    ) -> zbus::Result<()>;
+
+    /// Signal emitted during snapshot deletion progress
+    #[dbus_interface(signal)]
+    async fn deletion_progress(
+        ctxt: &zbus::SignalContext<'_>,
+        snapshot_path: &str,
+        current_item: u32,
+        total_items: u32,
+        completed: bool,
+        success: bool,
+        error_message: &str,
     ) -> zbus::Result<()>;
 }

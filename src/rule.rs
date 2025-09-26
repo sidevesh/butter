@@ -935,6 +935,8 @@ impl Rule {
         let run_id = Some(Uuid::new_v4());
         eprintln!("DEBUG: generated run_id: {:?}", run_id);
         
+        // First phase: Take all snapshots without external backup
+        let mut created_snapshots = Vec::new();
         for subvol in &self.subvolumes {
             log::info!(
                 "creating a snapshot from '{}' in '{}'",
@@ -943,18 +945,98 @@ impl Rule {
             );
             eprintln!("DEBUG: processing subvolume {} -> {}", subvol.path.display(), subvol.target_dir.display());
             
-            let ret = subvol.snapshot(self, force_run, connection.clone(), run_id);
-            if let Err(e) = ret {
-                log::error!(
-                    "failed to create a snapshot from '{}': {}",
-                    subvol.path.display(),
-                    e
-                );
-                eprintln!("DEBUG: snapshot failed: {}", e);
-            } else {
-                eprintln!("DEBUG: snapshot succeeded for {}", subvol.path.display());
+            let ret = subvol.snapshot_local_only(self, force_run, connection.clone(), run_id);
+            match ret {
+                Ok(snapshot_path) => {
+                    created_snapshots.push(snapshot_path);
+                    eprintln!("DEBUG: snapshot succeeded for {}", subvol.path.display());
+                }
+                Err(e) => {
+                    log::error!(
+                        "failed to create a snapshot from '{}': {}",
+                        subvol.path.display(),
+                        e
+                    );
+                    eprintln!("DEBUG: snapshot failed: {}", e);
+                }
             }
         }
+        
+        // Second phase: Handle external backup if configured
+        let should_prepare_external_backup = !self.smb_server.is_empty() && 
+                                            !self.smb_share.is_empty() && 
+                                            !self.smb_location.is_empty();
+        
+        if should_prepare_external_backup && !created_snapshots.is_empty() {
+            eprintln!("DEBUG: SMB fields configured, preparing external backup resources for batch operation");
+            let smb_username = if self.smb_username.is_empty() { None } else { Some(self.smb_username.as_str()) };
+            let smb_password = if self.smb_password.is_empty() { None } else { Some(self.smb_password.as_str()) };
+            
+            match prepare_external_backup_resources(
+                &self.smb_server, 
+                &self.smb_share, 
+                &self.smb_location, 
+                smb_username, 
+                smb_password
+            ) {
+                Ok(resources) => {
+                    eprintln!("DEBUG: External backup resources prepared successfully for batch operation");
+                    
+                    // Send all created snapshots to external backup
+                    for snapshot_path in &created_snapshots {
+                        eprintln!("DEBUG: Starting backup send operation for {} to {}", snapshot_path.display(), resources.sparsefile_mount_point);
+                        
+                        // Find the most recent previous snapshot for incremental backup
+                        let parent_snapshot_path = find_previous_snapshot(&snapshot_path);
+                        
+                        match crate::daemon::btrfs::fake_send_snapshot_to_sparsefile(
+                            &snapshot_path,
+                            parent_snapshot_path.as_deref(),
+                            &Path::new(&resources.sparsefile_mount_point),
+                            connection.clone(),
+                        ) {
+                            Ok(_) => {
+                                eprintln!("DEBUG: Backup send completed successfully for {}", snapshot_path.display());
+                            },
+                            Err(e) => {
+                                eprintln!("DEBUG: Failed to send backup for {}: {}", snapshot_path.display(), e);
+                                log::error!("Failed to send backup for {}: {}", snapshot_path.display(), e);
+                            }
+                        }
+                    }
+                    
+                    // List all backup snapshots in the mount point
+                    eprintln!("DEBUG: Listing backup snapshots in mount point: {}", resources.sparsefile_mount_point);
+                    match list_backup_snapshots(&resources.sparsefile_mount_point) {
+                        Ok(snapshot_count) => {
+                            println!("=== Successfully listed {} backup snapshots ===", snapshot_count);
+                        },
+                        Err(e) => {
+                            eprintln!("DEBUG: Failed to list backup snapshots: {}", e);
+                            println!("Failed to list backup snapshots: {}", e);
+                        }
+                    }
+                    
+                    // Clean up external backup resources after all snapshots are processed
+                    eprintln!("DEBUG: Cleaning up external backup resources after batch operation");
+                    cleanup_external_backup_resources(
+                        &resources.smb_mount_point, 
+                        true, // SMB was mounted
+                        None, // Don't delete the sparsefile as it contains backups
+                        Some(&resources.loop_device), 
+                        Some(&resources.sparsefile_mount_point), 
+                        Some(true), // Sparsefile was mounted
+                        resources.credentials_file.as_deref() // Clean up credentials file
+                    );
+                    eprintln!("DEBUG: External backup resources cleaned up after batch operation");
+                }
+                Err(err) => {
+                    eprintln!("DEBUG: Failed to prepare external backup resources: {}", err);
+                    log::error!("Failed to prepare external backup resources: {}", err);
+                }
+            }
+        }
+        
         eprintln!("DEBUG: snapshot_with_options completed");
     }
 
@@ -980,14 +1062,94 @@ pub struct RuleSubvolume {
 
 impl RuleSubvolume {
     fn snapshot(&self, rule: &Rule, force_run: bool, connection: Option<std::sync::Arc<zbus::Connection>>, run_id: Option<Uuid>) -> anyhow::Result<()> {
-        eprintln!("DEBUG: RuleSubvolume::snapshot called with force_run={}", force_run);
+        // For backward compatibility, call snapshot_local_only and handle external backup individually
+        let snapshot_path = self.snapshot_local_only(rule, force_run, connection.clone(), run_id)?;
+        
+        // Handle external backup for single snapshot (legacy behavior)
+        let should_prepare_external_backup = !rule.smb_server.is_empty() && 
+                                            !rule.smb_share.is_empty() && 
+                                            !rule.smb_location.is_empty();
+        
+        if should_prepare_external_backup {
+            eprintln!("DEBUG: SMB fields configured, preparing external backup resources for single snapshot");
+            let smb_username = if rule.smb_username.is_empty() { None } else { Some(rule.smb_username.as_str()) };
+            let smb_password = if rule.smb_password.is_empty() { None } else { Some(rule.smb_password.as_str()) };
+            
+            match prepare_external_backup_resources(
+                &rule.smb_server, 
+                &rule.smb_share, 
+                &rule.smb_location, 
+                smb_username, 
+                smb_password
+            ) {
+                Ok(resources) => {
+                    eprintln!("DEBUG: External backup resources prepared successfully for single snapshot");
+                    
+                    // Send snapshot to external backup
+                    eprintln!("DEBUG: Starting backup send operation to {}", resources.sparsefile_mount_point);
+                    
+                    // Find the most recent previous snapshot for incremental backup
+                    let parent_snapshot_path = find_previous_snapshot(&snapshot_path);
+                    
+                    match crate::daemon::btrfs::fake_send_snapshot_to_sparsefile(
+                        &snapshot_path,
+                        parent_snapshot_path.as_deref(),
+                        &Path::new(&resources.sparsefile_mount_point),
+                        connection.clone(),
+                    ) {
+                        Ok(_) => {
+                            eprintln!("DEBUG: Backup send completed successfully");
+                            
+                            // List all backup snapshots in the mount point
+                            eprintln!("DEBUG: Listing backup snapshots in mount point: {}", resources.sparsefile_mount_point);
+                            match list_backup_snapshots(&resources.sparsefile_mount_point) {
+                                Ok(snapshot_count) => {
+                                    println!("=== Successfully listed {} backup snapshots ===", snapshot_count);
+                                },
+                                Err(e) => {
+                                    eprintln!("DEBUG: Failed to list backup snapshots: {}", e);
+                                    println!("Failed to list backup snapshots: {}", e);
+                                }
+                            }
+                        },
+                        Err(e) => {
+                            eprintln!("DEBUG: Failed to send backup: {}", e);
+                            return Err(anyhow::anyhow!("Failed to send backup: {}", e));
+                        }
+                    }
+                    
+                    // Clean up external backup resources
+                    eprintln!("DEBUG: Cleaning up external backup resources after single snapshot");
+                    cleanup_external_backup_resources(
+                        &resources.smb_mount_point, 
+                        true, // SMB was mounted
+                        None, // Don't delete the sparsefile as it contains backups
+                        Some(&resources.loop_device), 
+                        Some(&resources.sparsefile_mount_point), 
+                        Some(true), // Sparsefile was mounted
+                        resources.credentials_file.as_deref() // Clean up credentials file
+                    );
+                    eprintln!("DEBUG: External backup resources cleaned up");
+                }
+                Err(err) => {
+                    eprintln!("DEBUG: Failed to prepare external backup resources: {}", err);
+                    return Err(anyhow::anyhow!("Failed to prepare external backup resources: {}", err));
+                }
+            }
+        }
+        
+        Ok(())
+    }
+
+    fn snapshot_local_only(&self, rule: &Rule, force_run: bool, connection: Option<std::sync::Arc<zbus::Connection>>, run_id: Option<Uuid>) -> anyhow::Result<PathBuf> {
+        eprintln!("DEBUG: RuleSubvolume::snapshot_local_only called with force_run={}", force_run);
         eprintln!("DEBUG: rule.snapshot_on_battery={}", rule.snapshot_on_battery);
         eprintln!("DEBUG: is_power_available()={}", is_power_available());
         
         if !force_run && !rule.snapshot_on_battery && !is_power_available() {
             log::info!("snapshot skipped because power is not available");
             eprintln!("DEBUG: snapshot skipped due to power check");
-            return Ok(());
+            return Err(anyhow::anyhow!("snapshot skipped due to power check"));
         }
         eprintln!("DEBUG: power check passed, proceeding with snapshot");
         let mut name = RandomName::new();
@@ -1045,153 +1207,10 @@ impl RuleSubvolume {
                 }
             }
             
-            // Check if SMB fields are configured for external backup
-            let should_prepare_external_backup = !rule.smb_server.is_empty() && 
-                                                !rule.smb_share.is_empty() && 
-                                                !rule.smb_location.is_empty();
-            
-            let external_backup_resources = if should_prepare_external_backup {
-                eprintln!("DEBUG: SMB fields configured, preparing external backup resources");
-                let smb_username = if rule.smb_username.is_empty() { None } else { Some(rule.smb_username.as_str()) };
-                let smb_password = if rule.smb_password.is_empty() { None } else { Some(rule.smb_password.as_str()) };
-                
-                match prepare_external_backup_resources(
-                    &rule.smb_server, 
-                    &rule.smb_share, 
-                    &rule.smb_location, 
-                    smb_username, 
-                    smb_password
-                ) {
-                    Ok(resources) => {
-                        eprintln!("DEBUG: External backup resources prepared successfully");
-                        Some(resources)
-                    },
-                    Err(err) => {
-                        eprintln!("DEBUG: Failed to prepare external backup resources: {}", err);
-                        return Err(anyhow::anyhow!("Failed to prepare external backup resources: {}", err));
-                    }
-                }
-            } else {
-                None
-            };
-            
             eprintln!("DEBUG: about to call create_butter_snapshot with source={}, target={}", self.path.display(), target_path.display());
             match create_butter_snapshot(&self.path, &target_path, true, Some(pre_hook_info.clone()), Some(rule.uuid), run_id) {
                 Ok(_) => {
                     eprintln!("DEBUG: create_butter_snapshot succeeded for {}", target_path.display());
-                    
-                    // Send snapshot to external backup if configured
-                    if let Some(ref resources) = external_backup_resources {
-                        eprintln!("DEBUG: Starting backup send operation to {}", resources.sparsefile_mount_point);
-                        
-                        // Find the most recent previous snapshot for incremental backup
-                        let parent_snapshot_path = find_previous_snapshot(&target_path);
-                        
-                        match crate::daemon::btrfs::fake_send_snapshot_to_sparsefile(
-                            &target_path,
-                            parent_snapshot_path.as_deref(),
-                            &Path::new(&resources.sparsefile_mount_point),
-                            connection.clone(),
-                        ) {
-                            Ok(_) => {
-                                eprintln!("DEBUG: Backup send completed successfully");
-                                
-                                // List all backup snapshots in the mount point
-                                eprintln!("DEBUG: Listing backup snapshots in mount point: {}", resources.sparsefile_mount_point);
-                                match list_backup_snapshots(&resources.sparsefile_mount_point) {
-                                    Ok(snapshot_count) => {
-                                        println!("=== Successfully listed {} backup snapshots ===", snapshot_count);
-                                    },
-                                    Err(e) => {
-                                        eprintln!("DEBUG: Failed to list backup snapshots: {}", e);
-                                        println!("Failed to list backup snapshots: {}", e);
-                                    }
-                                }
-                            },
-                            Err(e) => {
-                                eprintln!("DEBUG: Failed to send backup: {}", e);
-                                return Err(anyhow::anyhow!("Failed to send backup: {}", e));
-                            }
-                        }
-                    }
-                    // if let Some(ref resources) = external_backup_resources {
-                    //     let timestamp = Utc::now().format("%Y%m%d_%H%M%S").to_string();
-                    //     let backup_file_name = format!("backup_{}.txt", timestamp);
-                    //     let backup_file_path = format!("{}/{}", resources.sparsefile_mount_point, backup_file_name);
-                    //     
-                    //     eprintln!("DEBUG: Creating backup file: {}", backup_file_path);
-                    //     match std::fs::write(&backup_file_path, format!("Backup created at: {}\nSnapshot path: {}\nSource path: {}\n", 
-                    //                                                    Utc::now().format("%Y-%m-%d %H:%M:%S UTC"),
-                    //                                                    target_path.display(),
-                    //                                                    self.path.display())) {
-                    //         Ok(_) => {
-                    //             eprintln!("DEBUG: Backup file created successfully: {}", backup_file_path);
-                    //             
-                    //             // List all files in the mount point to see current and previous backups
-                    //             eprintln!("DEBUG: Listing all files in backup mount point: {}", resources.sparsefile_mount_point);
-                    //             match std::fs::read_dir(&resources.sparsefile_mount_point) {
-                    //                 Ok(entries) => {
-                    //                     println!("=== Files in backup location {} ===", resources.sparsefile_mount_point);
-                    //                     let mut file_count = 0;
-                    //                     for entry in entries {
-                    //                         match entry {
-                    //                             Ok(entry) => {
-                    //                                 let file_name = entry.file_name();
-                    //                                 let file_path = entry.path();
-                    //                                 if let Ok(metadata) = entry.metadata() {
-                    //                                     let file_size = metadata.len();
-                    //                                     let modified = metadata.modified()
-                    //                                         .map(|time| {
-                    //                                             let datetime: DateTime<Utc> = time.into();
-                    //                                             datetime.format("%Y-%m-%d %H:%M:%S UTC").to_string()
-                    //                                         })
-                    //                                         .unwrap_or_else(|_| "Unknown".to_string());
-                    //                                     
-                    //                                     if file_path.is_file() {
-                    //                                         println!("  [FILE] {} ({} bytes, modified: {})", file_name.to_string_lossy(), file_size, modified);
-                    //                                     } else if file_path.is_dir() {
-                    //                                         println!("  [DIR]  {}", file_name.to_string_lossy());
-                    //                                     }
-                    //                                     file_count += 1;
-                    //                                 } else {
-                    //                                     println!("  [?]    {} (metadata unavailable)", file_name.to_string_lossy());
-                    //                                     file_count += 1;
-                    //                                 }
-                    //                             },
-                    //                             Err(e) => {
-                    //                                 eprintln!("DEBUG: Error reading directory entry: {}", e);
-                    //                             }
-                    //                         }
-                    //                     }
-                    //                     println!("=== Total {} items in backup location ===", file_count);
-                    //                 },
-                    //                 Err(e) => {
-                    //                     eprintln!("DEBUG: Failed to list files in backup mount point: {}", e);
-                    //                     println!("Failed to list files in backup location: {}", e);
-                    //                 }
-                    //             }
-                    //         },
-                    //         Err(e) => {
-                    //             eprintln!("DEBUG: Failed to create backup file: {}", e);
-                    //             println!("Failed to create backup file: {}", e);
-                    //         }
-                    //     }
-                    // }
-                    
-                    // Clean up external backup resources if they were prepared
-                    if let Some(resources) = external_backup_resources {
-                        eprintln!("DEBUG: Cleaning up external backup resources after snapshot");
-                        cleanup_external_backup_resources(
-                            &resources.smb_mount_point, 
-                            true, // SMB was mounted
-                            None, // Don't delete the sparsefile as it contains backups
-                            Some(&resources.loop_device), 
-                            Some(&resources.sparsefile_mount_point), 
-                            Some(true), // Sparsefile was mounted
-                            resources.credentials_file.as_deref() // Clean up credentials file
-                        );
-                        eprintln!("DEBUG: External backup resources cleaned up");
-                    }
                     
                     // Execute post-snapshot hook
                     if !rule.post_snapshot.is_empty() {
@@ -1234,7 +1253,7 @@ impl RuleSubvolume {
                         }
                     }
                     
-                    return Ok(());
+                    return Ok(target_path);
                 }
                 Err(e) => {
                     if e.kind() == ErrorKind::AlreadyExists {

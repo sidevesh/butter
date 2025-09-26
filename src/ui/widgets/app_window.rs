@@ -16,6 +16,8 @@ mod imp {
     #[template(resource = "/org/zhangyuannie/butter/ui/app_window.ui")]
     pub struct AppWindow {
         #[template_child]
+        pub toast_overlay: TemplateChild<adw::ToastOverlay>,
+        #[template_child]
         pub content_box: TemplateChild<gtk::Box>,
         #[template_child]
         pub view_stack: TemplateChild<adw::ViewStack>,
@@ -29,6 +31,7 @@ mod imp {
     impl Default for AppWindow {
         fn default() -> Self {
             Self {
+                toast_overlay: TemplateChild::default(),
                 content_box: TemplateChild::default(),
                 view_stack: TemplateChild::default(),
                 switcher_bar: TemplateChild::default(),
@@ -100,6 +103,15 @@ mod imp {
             if let Err(err) = window.save_window_state() {
                 println!("Failed to save window state, {}", &err);
             }
+            
+            // Quit the application when the window is closed
+            // Since this is likely the only window in the app, we can safely quit
+            if let Some(app) = window.application() {
+                if let Some(app) = app.downcast_ref::<Application>() {
+                    app.quit();
+                }
+            }
+            
             self.parent_close_request()
         }
     }
@@ -117,6 +129,10 @@ glib::wrapper! {
 impl AppWindow {
     pub fn new(app: &Application) -> Self {
         glib::Object::builder().property("application", app).build()
+    }
+
+    pub fn toast_overlay(&self) -> adw::ToastOverlay {
+        self.imp().toast_overlay.get()
     }
 
     pub fn content_box(&self) -> gtk::Box {

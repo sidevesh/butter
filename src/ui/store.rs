@@ -3,7 +3,6 @@ use std::path::{Path, PathBuf};
 
 use gtk::{gio, glib, subclass::prelude::*};
 use gtk::prelude::{ListModelExt, Cast};
-use gtk::glib::clone::Downgrade;
 use uuid::Uuid;
 
 use crate::daemon::proxy::Butter1ProxyBlocking;
@@ -26,7 +25,6 @@ mod imp {
         pub filesystems: gio::ListStore,
         pub cur_fs: RefCell<Option<GFilesystem>>,
         pub rules: gio::ListStore,
-        pub refresh_timer: RefCell<Option<glib::SourceId>>,
     }
 
     impl Default for Store {
@@ -37,7 +35,6 @@ mod imp {
                 filesystems: gio::ListStore::new::<GFilesystem>(),
                 cur_fs: Default::default(),
                 rules: gio::ListStore::new::<GRule>(),
-                refresh_timer: RefCell::new(None),
             }
         }
     }
@@ -48,14 +45,7 @@ mod imp {
         type Type = super::Store;
     }
 
-    impl ObjectImpl for Store {
-        fn dispose(&self) {
-            // Stop the refresh timer when the store is being disposed
-            if let Some(timer_id) = self.refresh_timer.take() {
-                timer_id.remove();
-            }
-        }
-    }
+    impl ObjectImpl for Store {}
 }
 
 glib::wrapper! {
@@ -72,7 +62,6 @@ impl Store {
         ret.refresh_filesystems();
         ret.refresh_subvolumes()?;
         ret.refresh_rules()?;
-        ret.start_auto_refresh();
         Ok(ret)
     }
 
@@ -170,7 +159,6 @@ impl Store {
 
     pub fn delete_snapshots(&self, paths: &[PathBuf]) -> anyhow::Result<()> {
         self.butterd()?.delete_subvolumes(paths)?;
-        self.refresh_subvolumes()?;
         Ok(())
     }
 
@@ -187,6 +175,7 @@ impl Store {
         readonly: bool,
     ) -> anyhow::Result<()> {
         self.butterd()?.create_snapshot(&src, &dest, readonly)?;
+        // Note: Manual snapshots don't have progress signals, so we refresh immediately
         self.refresh_subvolumes()?;
         Ok(())
     }
@@ -246,34 +235,9 @@ impl Store {
     }
 
     pub async fn run_rule_now_async(&self, rule: &Rule) -> anyhow::Result<()> {
-        // Create a new async connection for this operation
         let conn = zbus::Connection::system().await?;
-        let butterd = crate::daemon::proxy::Butter1Proxy::new(&conn).await?;
-        butterd.run_rule_now(rule).await?;
+        let proxy = crate::daemon::proxy::Butter1Proxy::new(&conn).await?;
+        proxy.run_rule_now(rule).await?;
         Ok(())
-    }
-
-    /// Start auto-refresh timer that updates subvolumes every second
-    pub fn start_auto_refresh(&self) {
-        let store_weak = self.downgrade();
-        let timer_id = glib::timeout_add_seconds_local(1, move || {
-            if let Some(store) = store_weak.upgrade() {
-                // Silently refresh subvolumes - don't propagate errors to avoid disrupting the UI
-                let _ = store.refresh_subvolumes();
-                glib::ControlFlow::Continue
-            } else {
-                glib::ControlFlow::Break
-            }
-        });
-        
-        // Store the timer ID so we can cancel it later
-        self.imp().refresh_timer.replace(Some(timer_id));
-    }
-
-    /// Stop the auto-refresh timer
-    pub fn stop_auto_refresh(&self) {
-        if let Some(timer_id) = self.imp().refresh_timer.take() {
-            timer_id.remove();
-        }
     }
 }

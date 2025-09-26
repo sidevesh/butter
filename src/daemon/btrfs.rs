@@ -601,3 +601,25 @@ async fn send_backup_progress_signal(
     
     Ok(())
 }
+
+/// Send D-Bus signal for deletion progress updates
+pub async fn send_deletion_progress_signal(
+    connection: &Connection,
+    snapshot_path: &str,
+    current_item: u32,
+    total_items: u32,
+    completed: bool,
+    success: bool,
+    error_message: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    // Emit the signal directly using the connection
+    connection.emit_signal(
+        None::<&str>, // destination
+        "/org/zhangyuannie/Butter1", // path
+        "org.zhangyuannie.Butter1", // interface
+        "DeletionProgress", // signal name
+        &(snapshot_path, current_item, total_items, completed, success, error_message), // body
+    ).await?;
+    
+    Ok(())
+}
