@@ -1,5 +1,5 @@
 use adw::subclass::prelude::*;
-use chrono::{DateTime, Local, Utc};
+use chrono::{DateTime, Utc};
 use gettext::gettext;
 use gtk::{glib, gio};
 use std::collections::HashMap;
@@ -12,7 +12,7 @@ use crate::{
     ui::{
         prelude::*,
         store::Store,
-        widgets::SnapshotCreationWindow,
+        widgets::{AppWindow, SnapshotCreationWindow},
     },
 };
 
@@ -39,9 +39,11 @@ mod imp {
     use gtk::{
         glib::{self, once_cell::sync::Lazy, ParamSpec, ParamSpecObject, Value},
         prelude::*,
-        CompositeTemplate,
+        CompositeTemplate, gio,
     };
     use std::cell::RefCell;
+    use std::collections::HashSet;
+    use std::path::PathBuf;
 
     use crate::ui::store::Store;
 
@@ -59,6 +61,9 @@ mod imp {
         
         pub store: OnceCell<WeakRef<Store>>,
         pub groups: RefCell<Vec<super::ScheduleGroup>>,
+        pub selected_snapshots: RefCell<HashSet<PathBuf>>,
+        pub actions: gio::SimpleActionGroup,
+        pub selection_mode: RefCell<bool>,
     }
 
     #[glib::object_subclass]
@@ -81,6 +86,7 @@ mod imp {
             self.parent_constructed();
             let obj = self.obj();
             obj.setup_empty_state();
+            obj.setup_actions();
             obj.setup_auto_refresh();
             obj.refresh_groups();
         }
@@ -130,6 +136,50 @@ impl GroupedSnapshotView {
         self.imp().store()
     }
 
+    pub fn selected_snapshots_count(&self) -> usize {
+        self.imp().selected_snapshots.borrow().len()
+    }
+
+    pub fn has_selection(&self) -> bool {
+        !self.imp().selected_snapshots.borrow().is_empty()
+    }
+
+    pub fn is_selection_mode(&self) -> bool {
+        *self.imp().selection_mode.borrow()
+    }
+
+    pub fn total_snapshots_count(&self) -> usize {
+        // Count only selectable snapshots (those with parent_uuid)
+        let store = self.store();
+        let mut count = 0;
+        
+        for i in 0..store.model().n_items() {
+            if let Some(subvolume) = store.model().item(i).and_then(|s| s.downcast::<GSubvolume>().ok()) {
+                if subvolume.parent_uuid().is_some() {
+                    count += 1;
+                }
+            }
+        }
+        
+        count
+    }
+
+    pub fn delete_selected(&self) {
+        self.delete_selected_snapshots();
+    }
+
+    pub fn clear_all_selection(&self) {
+        self.clear_selection();
+    }
+
+    pub fn select_all(&self) {
+        self.select_all_snapshots();
+    }
+
+    pub fn toggle_selection_mode_action(&self) {
+        self.toggle_selection_mode();
+    }
+
     pub fn present_creation_window(&self) {
         let win = SnapshotCreationWindow::new(&self.store());
         let app_win = self.root().and_then(|w| w.downcast::<gtk::Window>().ok());
@@ -143,6 +193,44 @@ impl GroupedSnapshotView {
         imp.empty_state.set_title(&gettext("No Snapshots"));
         imp.empty_state.set_description(Some(&gettext("Snapshots created by schedules will appear here.")));
         imp.empty_state.set_icon_name(Some("drive-harddisk-symbolic"));
+    }
+
+    fn setup_actions(&self) {
+        let imp = self.imp();
+
+        // Toggle selection mode action
+        let toggle_selection_action = gio::SimpleAction::new("toggle-selection-mode", None);
+        toggle_selection_action.connect_activate(glib::clone!(@weak self as view => move |_, _| {
+            view.toggle_selection_mode();
+        }));
+
+        // Delete selected action
+        let delete_selected_action = gio::SimpleAction::new("delete-selected", None);
+        delete_selected_action.connect_activate(glib::clone!(@weak self as view => move |_, _| {
+            view.delete_selected_snapshots();
+        }));
+
+        // Clear selection action
+        let clear_selection_action = gio::SimpleAction::new("clear-selection", None);
+        clear_selection_action.connect_activate(glib::clone!(@weak self as view => move |_, _| {
+            view.clear_selection();
+        }));
+
+        // Select all action
+        let select_all_action = gio::SimpleAction::new("select-all", None);
+        select_all_action.connect_activate(glib::clone!(@weak self as view => move |_, _| {
+            view.select_all_snapshots();
+        }));
+
+        imp.actions.add_action(&toggle_selection_action);
+        imp.actions.add_action(&delete_selected_action);
+        imp.actions.add_action(&clear_selection_action);
+        imp.actions.add_action(&select_all_action);
+
+        self.insert_action_group("view", Some(&imp.actions));
+
+        // Initially disable delete action
+        delete_selected_action.set_enabled(false);
     }
 
     fn setup_auto_refresh(&self) {
@@ -334,6 +422,144 @@ impl GroupedSnapshotView {
             vadj.set_value(saved_scroll_position);
         });
     }
+
+    fn toggle_snapshot_selection(&self, snapshot: &GSubvolume) {
+        let imp = self.imp();
+        if let Some(mount_path) = snapshot.mount_path() {
+            let path = mount_path.to_path_buf();
+            let mut selected = imp.selected_snapshots.borrow_mut();
+            
+            if selected.contains(&path) {
+                selected.remove(&path);
+            } else {
+                selected.insert(path);
+            }
+            
+            drop(selected);
+            self.update_selection_ui();
+        }
+    }
+
+    fn is_in_selection_mode(&self) -> bool {
+        *self.imp().selection_mode.borrow()
+    }
+
+    fn toggle_selection_mode(&self) {
+        let imp = self.imp();
+        let current_mode = *imp.selection_mode.borrow();
+        
+        if current_mode {
+            // Exit selection mode
+            imp.selection_mode.replace(false);
+            imp.selected_snapshots.borrow_mut().clear();
+            
+            // Update selection bar
+            if let Some(window) = self.root().and_then(|w| w.downcast::<AppWindow>().ok()) {
+                window.exit_selection_mode();
+            }
+        } else {
+            // Enter selection mode
+            imp.selection_mode.replace(true);
+            
+            // Update selection bar
+            if let Some(window) = self.root().and_then(|w| w.downcast::<AppWindow>().ok()) {
+                window.enter_selection_mode();
+            }
+        }
+        
+        self.update_selection_ui();
+    }
+
+    pub fn enter_selection_mode(&self) {
+        if !self.is_selection_mode() {
+            self.toggle_selection_mode();
+        }
+    }
+
+    pub fn exit_selection_mode(&self) {
+        if self.is_selection_mode() {
+            self.toggle_selection_mode();
+        }
+    }
+
+    fn is_snapshot_selected(&self, snapshot: &GSubvolume) -> bool {
+        if let Some(mount_path) = snapshot.mount_path() {
+            self.imp().selected_snapshots.borrow().contains(&mount_path.to_path_buf())
+        } else {
+            false
+        }
+    }
+
+    fn update_selection_ui(&self) {
+        self.update_selection_ui_with_refresh(true);
+    }
+
+    fn update_selection_ui_with_refresh(&self, should_refresh: bool) {
+        let imp = self.imp();
+        let selected_count = imp.selected_snapshots.borrow().len();
+        
+        // Update delete action availability
+        if let Some(delete_action) = imp.actions.lookup_action("delete-selected") {
+            delete_action.downcast_ref::<gio::SimpleAction>().unwrap().set_enabled(selected_count > 0);
+        }
+        
+        // Update selection bar if in selection mode
+        if self.is_selection_mode() {
+            if let Some(window) = self.root().and_then(|w| w.downcast::<AppWindow>().ok()) {
+                window.update_selection_count(selected_count);
+                window.update_selection_actions(selected_count > 0);
+            }
+        }
+        
+        // Refresh the UI to update card appearances (only if requested)
+        if should_refresh {
+            self.refresh_groups();
+        }
+    }
+
+    fn clear_selection(&self) {
+        self.imp().selected_snapshots.borrow_mut().clear();
+        self.update_selection_ui();
+    }
+
+    fn select_all_snapshots(&self) {
+        let imp = self.imp();
+        let store = imp.store();
+        let mut selected = imp.selected_snapshots.borrow_mut();
+        
+        // Add all snapshots to selection
+        for i in 0..store.model().n_items() {
+            if let Some(subvolume) = store.model().item(i).and_then(|s| s.downcast::<GSubvolume>().ok()) {
+                if subvolume.parent_uuid().is_some() {
+                    if let Some(mount_path) = subvolume.mount_path() {
+                        selected.insert(mount_path.to_path_buf());
+                    }
+                }
+            }
+        }
+        
+        drop(selected);
+        self.update_selection_ui();
+    }
+
+    fn delete_selected_snapshots(&self) {
+        let imp = self.imp();
+        let selected_paths: Vec<PathBuf> = imp.selected_snapshots.borrow().iter().cloned().collect();
+        
+        if !selected_paths.is_empty() {
+            let store = imp.store();
+            if let Err(e) = store.delete_snapshots(&selected_paths) {
+                eprintln!("Failed to delete selected snapshots: {}", e);
+            } else {
+                // Clear selection after successful deletion initiation
+                imp.selected_snapshots.borrow_mut().clear();
+                
+                // Update selection UI without triggering a full refresh
+                // The daemon's deletion progress signals will handle the UI refresh when deletion is complete
+                self.update_selection_ui_with_refresh(false);
+            }
+        }
+    }
     
     fn create_schedule_group_widget(&self, group: &ScheduleGroup) -> gtk::Widget {
         let main_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -458,7 +684,7 @@ impl GroupedSnapshotView {
         snapshots_grid.set_min_children_per_line(1);
         snapshots_grid.set_row_spacing(8);
         snapshots_grid.set_column_spacing(8);
-        snapshots_grid.set_selection_mode(gtk::SelectionMode::Single);
+        snapshots_grid.set_selection_mode(gtk::SelectionMode::Multiple);
         snapshots_grid.set_homogeneous(false);
         snapshots_grid.set_halign(gtk::Align::Start);
         snapshots_grid.set_margin_start(24);
@@ -522,7 +748,7 @@ impl GroupedSnapshotView {
         snapshots_grid.set_min_children_per_line(1);
         snapshots_grid.set_row_spacing(8);
         snapshots_grid.set_column_spacing(8);
-        snapshots_grid.set_selection_mode(gtk::SelectionMode::Single);
+        snapshots_grid.set_selection_mode(gtk::SelectionMode::Multiple);
         snapshots_grid.set_homogeneous(false);
         snapshots_grid.set_halign(gtk::Align::Start);
         
@@ -538,12 +764,19 @@ impl GroupedSnapshotView {
     }
     
     fn create_snapshot_card(&self, snapshot: &GSubvolume) -> gtk::Widget {
+        let overlay = gtk::Overlay::new();
+        
         let card = gtk::Button::new();
         card.add_css_class("card");
         card.set_width_request(300);
         card.set_height_request(50);
         card.set_hexpand(false);
         card.set_halign(gtk::Align::Start);
+        
+        // Add selection visual feedback
+        if self.is_in_selection_mode() && self.is_snapshot_selected(snapshot) {
+            card.add_css_class("selected");
+        }
         
         let card_box = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         card_box.set_margin_top(12);
@@ -610,29 +843,102 @@ impl GroupedSnapshotView {
         
         card.set_child(Some(&card_box));
         
-        // Setup context menu
+        // Set card as main child of overlay
+        overlay.set_child(Some(&card));
+        
+        // Add checkbox overlay in top-right corner when in selection mode
+        if self.is_in_selection_mode() {
+            let checkbox = gtk::CheckButton::new();
+            checkbox.set_halign(gtk::Align::End);
+            checkbox.set_valign(gtk::Align::Start);
+            checkbox.set_margin_top(6);
+            checkbox.set_margin_end(6);
+            checkbox.add_css_class("selection-checkbox");
+            
+            // Set checkbox state
+            checkbox.set_active(self.is_snapshot_selected(snapshot));
+            
+            // Connect checkbox toggle
+            let snapshot_clone = snapshot.clone();
+            checkbox.connect_toggled(glib::clone!(@weak self as view => move |_| {
+                view.toggle_snapshot_selection(&snapshot_clone);
+            }));
+            
+            overlay.add_overlay(&checkbox);
+        }
+        
+        // Setup context menu with multi-select support
         self.setup_snapshot_context_menu(&card, snapshot);
         
-        // Connect left click handler (show details)
+        // Connect click handlers
         let snapshot_clone = snapshot.clone();
-        card.connect_clicked(glib::clone!(@weak self as view => move |_| {
-            view.show_snapshot_details(&snapshot_clone);
-        }));
+        let snapshot_clone_2 = snapshot.clone();
         
-        card.upcast()
+        if self.is_in_selection_mode() {
+            // In selection mode, clicking toggles selection
+            card.connect_clicked(glib::clone!(@weak self as view => move |_| {
+                view.toggle_snapshot_selection(&snapshot_clone);
+            }));
+        } else {
+            // Normal mode - show details or enter selection on long press
+            card.connect_clicked(glib::clone!(@weak self as view => move |_| {
+                view.show_snapshot_details(&snapshot_clone);
+            }));
+            
+            // Long press enters selection mode
+            let long_press_gesture = gtk::GestureLongPress::new();
+            long_press_gesture.connect_pressed(glib::clone!(@weak self as view => move |_, _, _| {
+                view.enter_selection_mode();
+                view.toggle_snapshot_selection(&snapshot_clone_2);
+            }));
+            card.add_controller(long_press_gesture);
+        }
+        
+        overlay.upcast()
     }
     
     fn setup_snapshot_context_menu(&self, card: &gtk::Button, snapshot: &GSubvolume) {
         let menu_model = gio::Menu::new();
         
-        // Browse Snapshot
-        menu_model.append(Some(&gettext("Browse Snapshot")), Some("snapshot.open"));
-        
-        // Show Info
-        menu_model.append(Some(&gettext("Show Info")), Some("snapshot.show-info"));
-        
-        // Delete
-        menu_model.append(Some(&gettext("Delete")), Some("snapshot.delete"));
+        if self.is_in_selection_mode() {
+            // Selection mode context menu
+            if self.is_snapshot_selected(snapshot) {
+                menu_model.append(Some(&gettext("Deselect")), Some("snapshot.deselect"));
+            } else {
+                menu_model.append(Some(&gettext("Select")), Some("snapshot.select"));
+            }
+            
+            // Batch actions
+            let selected_count = self.imp().selected_snapshots.borrow().len();
+            if selected_count > 0 {
+                menu_model.append_section(None, &{
+                    let section = gio::Menu::new();
+                    if selected_count == 1 {
+                        section.append(Some(&gettext("Delete Selected")), Some("snapshot.delete-selected"));
+                    } else {
+                        section.append(Some(&format!("Delete {} Snapshots", selected_count)), Some("snapshot.delete-selected"));
+                    }
+                    section
+                });
+            }
+            
+            // Note: Exit selection mode is now handled by the header bar Cancel button
+        } else {
+            // Normal mode context menu
+            menu_model.append_section(None, &{
+                let section = gio::Menu::new();
+                section.append(Some(&gettext("Browse Snapshot")), Some("snapshot.open"));
+                section.append(Some(&gettext("Show Info")), Some("snapshot.show-info"));
+                section
+            });
+            
+            menu_model.append_section(None, &{
+                let section = gio::Menu::new();
+                section.append(Some(&gettext("Select")), Some("snapshot.enter-selection"));
+                section.append(Some(&gettext("Delete")), Some("snapshot.delete"));
+                section
+            });
+        }
         
         let context_menu = gtk::PopoverMenu::from_model(Some(&menu_model));
         context_menu.set_parent(card);
@@ -644,6 +950,33 @@ impl GroupedSnapshotView {
         
         // Setup actions
         let action_group = gio::SimpleActionGroup::new();
+        
+        // Select action
+        let select_action = gio::SimpleAction::new("select", None);
+        let snapshot_clone = snapshot.clone();
+        select_action.connect_activate(glib::clone!(@weak self as view => move |_, _| {
+            view.toggle_snapshot_selection(&snapshot_clone);
+        }));
+        action_group.add_action(&select_action);
+
+        // Deselect action
+        let deselect_action = gio::SimpleAction::new("deselect", None);
+        let snapshot_clone = snapshot.clone();
+        deselect_action.connect_activate(glib::clone!(@weak self as view => move |_, _| {
+            view.toggle_snapshot_selection(&snapshot_clone);
+        }));
+        action_group.add_action(&deselect_action);
+
+        // Enter selection mode action
+        let enter_selection_action = gio::SimpleAction::new("enter-selection", None);
+        let snapshot_clone = snapshot.clone();
+        enter_selection_action.connect_activate(glib::clone!(@weak self as view => move |_, _| {
+            view.enter_selection_mode();
+            view.toggle_snapshot_selection(&snapshot_clone);
+        }));
+        action_group.add_action(&enter_selection_action);
+
+        // Note: Exit selection mode is now handled by the header bar, not context menu
         
         // Open action
         let open_action = gio::SimpleAction::new("open", None);
@@ -668,13 +1001,20 @@ impl GroupedSnapshotView {
         }));
         action_group.add_action(&show_info_action);
         
-        // Delete action
+        // Delete action (single snapshot)
         let delete_action = gio::SimpleAction::new("delete", None);
         let snapshot_clone = snapshot.clone();
         delete_action.connect_activate(glib::clone!(@weak self as view => move |_, _| {
             view.delete_snapshot(&snapshot_clone);
         }));
         action_group.add_action(&delete_action);
+
+        // Delete selected action (batch delete)
+        let delete_selected_action = gio::SimpleAction::new("delete-selected", None);
+        delete_selected_action.connect_activate(glib::clone!(@weak self as view => move |_, _| {
+            view.delete_selected_snapshots();
+        }));
+        action_group.add_action(&delete_selected_action);
         
         card.insert_action_group("snapshot", Some(&action_group));
         

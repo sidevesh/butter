@@ -6,16 +6,6 @@
 
         <child>
           <object class="AdwPreferencesGroup">
-            <property name="title" translatable="yes">Rules</property>
-            <property name="header-suffix">
-              <object class="GtkButton">
-                <property name="icon_name">list-add-symbolic</property>
-                <signal name="clicked" handler="on_add_button_clicked" swapped="true"/>
-                <style>
-                  <class name="flat" />
-                </style>
-              </object>
-            </property>
 
             <child>
               <object class="GtkListBox" id="rule_list">

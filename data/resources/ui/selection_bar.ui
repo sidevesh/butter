@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <template class="SelectionBar" parent="AdwBin">
+    <child>
+      <object class="AdwHeaderBar">
+        <property name="show-start-title-buttons">false</property>
+        <property name="show-end-title-buttons">false</property>
+        <style>
+          <class name="flat"/>
+          <class name="selection-mode"/>
+        </style>
+
+        <child type="start">
+          <object class="GtkButton" id="cancel_button">
+            <property name="label" translatable="yes">Cancel</property>
+            <property name="action_name">win.exit-selection-mode</property>
+          </object>
+        </child>
+
+        <child type="title">
+          <object class="GtkLabel" id="selection_count_label">
+            <property name="label">0 selected</property>
+            <style>
+              <class name="title-4"/>
+            </style>
+          </object>
+        </child>
+
+        <child type="end">
+          <object class="GtkBox">
+            <property name="orientation">horizontal</property>
+            <property name="spacing">6</property>
+            <child>
+              <object class="GtkButton" id="select_all_button">
+                <property name="label" translatable="yes">Select All</property>
+                <property name="action_name">win.select-all</property>
+                <style>
+                  <class name="flat"/>
+                </style>
+              </object>
+            </child>
+            <child>
+              <object class="GtkButton" id="unselect_all_button">
+                <property name="label" translatable="yes">Unselect All</property>
+                <property name="action_name">win.unselect-all</property>
+                <style>
+                  <class name="flat"/>
+                </style>
+              </object>
+            </child>
+            <child>
+              <object class="GtkButton" id="delete_selected_button">
+                <property name="icon_name">user-trash-symbolic</property>
+                <property name="tooltip_text" translatable="yes">Delete Selected</property>
+                <property name="action_name">win.delete-selected</property>
+                <style>
+                  <class name="flat"/>
+                  <class name="destructive-action"/>
+                </style>
+              </object>
+            </child>
+          </object>
+        </child>
+      </object>
+    </child>
+  </template>
+</interface>

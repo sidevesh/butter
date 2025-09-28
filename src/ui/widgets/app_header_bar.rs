@@ -1,4 +1,4 @@
-use gtk::{glib, subclass::prelude::*};
+use gtk::{glib, subclass::prelude::*, prelude::*};
 
 mod imp {
     use adw::subclass::prelude::*;
@@ -102,7 +102,6 @@ mod imp {
     impl ObjectImpl for AppHeaderBar {
         fn constructed(&self) {
             self.parent_constructed();
-            eprintln!("DEBUG: AppHeaderBar constructed - setting up progress widgets and D-Bus connection");
             self.setup_progress_widgets();
             self.setup_dbus_connection();
         }
@@ -164,7 +163,6 @@ mod imp {
         }
 
         fn setup_dbus_connection(&self) {
-            eprintln!("DEBUG: setup_dbus_connection called - starting D-Bus setup with blocking connection approach");
             let progress_icon = self.progress_icon.clone();
             let check_icon = self.check_icon.clone();
             let progress_bar = self.progress_bar.clone();
@@ -189,22 +187,15 @@ mod imp {
             
             // Spawn a background thread for D-Bus signal listening using blocking connection like Store does
             std::thread::spawn(move || {
-                eprintln!("DEBUG: Inside signal listening thread");
-                
                 // Create blocking D-Bus connection like Store does
                 match zbus::blocking::Connection::system() {
                     Ok(connection) => {
-                        eprintln!("DEBUG: Successfully created blocking D-Bus connection");
-                        
                         // Create blocking proxy
                         match crate::daemon::proxy::Butter1ProxyBlocking::new(&connection) {
                             Ok(butterd) => {
-                                eprintln!("DEBUG: Created blocking Butter1 proxy for signal listening");
-                                
                                 // Try to get a signal stream from the blocking proxy
                                 match butterd.receive_backup_progress() {
                                     Ok(mut signal_stream) => {
-                                        eprintln!("DEBUG: Subscribed to BackupProgress signals via blocking proxy");
                                         
                                         // Listen for progress signals in blocking mode
                                         loop {
@@ -212,9 +203,6 @@ mod imp {
                                                 Some(signal) => {
                                                     match signal.args() {
                                                         Ok(args) => {
-                                                            eprintln!("DEBUG: Received backup progress: {} bytes, {:.2} MB/s, completed: {}", 
-                                                                args.bytes_transferred, args.transfer_rate_mb, args.completed);
-                                                            
                                                             // Send progress data to main thread
                                                             if let Err(e) = sender.send((args.bytes_transferred, args.transfer_rate_mb, args.completed)) {
                                                                 eprintln!("DEBUG: Failed to send progress data to main thread: {}", e);
@@ -227,7 +215,6 @@ mod imp {
                                                     }
                                                 },
                                                 None => {
-                                                    eprintln!("DEBUG: Signal stream ended");
                                                     break;
                                                 }
                                             }
@@ -349,11 +336,7 @@ mod imp {
             glib::source::idle_add_local(move || {
                 match deletion_receiver.try_recv() {
                     Ok((snapshot_path, current_item, total_items, completed, success, error_message)) => {
-                        eprintln!("DEBUG: Received deletion progress in UI thread: path={}, current={}, total={}, completed={}, success={}", 
-                            snapshot_path, current_item, total_items, completed, success);
-                        
                         if let Some(obj) = obj_weak.upgrade() {
-                            eprintln!("DEBUG: Calling handle_deletion_progress");
                             Self::handle_deletion_progress(
                                 &obj,
                                 &snapshot_path,
@@ -497,54 +480,37 @@ mod imp {
             } else if completed {
                 eprintln!("DEBUG: Completion branch - current_item={}, total_items={}, success={}", current_item, total_items, success);
                 
-                // For single-item deletions, add a small delay before dismissing progress toast
+                // Add delay before dismissing progress toast for all deletions
                 // This ensures users can see the progress feedback
                 let obj_clone = obj.clone();
-                if total_items == 1 {
-                    glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || {
-                        // Dismiss the progress toast after a brief delay
-                        if let Some(toast) = obj_clone.imp().current_deletion_toast.borrow_mut().take() {
-                            eprintln!("DEBUG: Dismissing progress toast after delay");
-                            toast.dismiss();
-                        }
-                        
-                        // Add another small delay for smooth transition
-                        let obj_clone2 = obj_clone.clone();
-                        glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
-                            // Show completion toast
-                            if let Some(app_window) = obj_clone2.root().and_then(|w| w.downcast::<crate::ui::widgets::AppWindow>().ok()) {
-                                let success_toast = adw::Toast::new("Snapshot deleted successfully");
-                                success_toast.set_timeout(5); // 5 seconds timeout
-                                
-                                // Store reference to success toast so we can dismiss it if needed
-                                *obj_clone2.imp().current_success_toast.borrow_mut() = Some(success_toast.clone());
-                                
-                                app_window.toast_overlay().add_toast(success_toast);
-                            }
-                        });
-                        
-                        // Refresh the subvolumes when deletion is completed
-                        if let Some(app_window) = obj_clone.root().and_then(|w| w.downcast::<crate::ui::widgets::AppWindow>().ok()) {
-                            if let Some(app) = app_window.application().and_then(|a| a.downcast::<crate::ui::application::Application>().ok()) {
-                                if let Some(store) = app.imp().store.get() {
-                                    if let Err(e) = store.refresh_subvolumes() {
-                                        eprintln!("Failed to refresh subvolumes after deletion completion: {}", e);
-                                    }
-                                }
-                            }
-                        }
-                    });
-                } else {
-                    // For multi-item deletions, add delay for smooth transition
-                    if let Some(toast) = obj.imp().current_deletion_toast.borrow_mut().take() {
-                        eprintln!("DEBUG: Dismissing progress toast for multi-item deletion");
+                glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || {
+                    // Dismiss the progress toast after a brief delay
+                    if let Some(toast) = obj_clone.imp().current_deletion_toast.borrow_mut().take() {
+                        eprintln!("DEBUG: Dismissing progress toast after delay");
                         toast.dismiss();
                     }
                     
-                    let obj_clone = obj.clone();
+                    // Add another small delay for smooth transition
+                    let obj_clone2 = obj_clone.clone();
                     glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
+                        // Show completion toast
+                        if let Some(app_window) = obj_clone2.root().and_then(|w| w.downcast::<crate::ui::widgets::AppWindow>().ok()) {
+                            let success_message = if total_items == 1 {
+                                "Snapshot deleted successfully".to_string()
+                            } else {
+                                format!("All {} snapshots deleted successfully", total_items)
+                            };
+                            let success_toast = adw::Toast::new(&success_message);
+                            success_toast.set_timeout(5); // 5 seconds timeout
+                            
+                            // Store reference to success toast so we can dismiss it if needed
+                            *obj_clone2.imp().current_success_toast.borrow_mut() = Some(success_toast.clone());
+                            
+                            app_window.toast_overlay().add_toast(success_toast);
+                        }
+                        
                         // Refresh the subvolumes when deletion is completed
-                        if let Some(app_window) = obj_clone.root().and_then(|w| w.downcast::<crate::ui::widgets::AppWindow>().ok()) {
+                        if let Some(app_window) = obj_clone2.root().and_then(|w| w.downcast::<crate::ui::widgets::AppWindow>().ok()) {
                             if let Some(app) = app_window.application().and_then(|a| a.downcast::<crate::ui::application::Application>().ok()) {
                                 if let Some(store) = app.imp().store.get() {
                                     if let Err(e) = store.refresh_subvolumes() {
@@ -553,20 +519,8 @@ mod imp {
                                 }
                             }
                         }
-                        
-                        // Show multi-item completion toast after delay
-                        if let Some(app_window) = obj_clone.root().and_then(|w| w.downcast::<crate::ui::widgets::AppWindow>().ok()) {
-                            let message = format!("All {} snapshots deleted successfully", total_items);
-                            let success_toast = adw::Toast::new(&message);
-                            success_toast.set_timeout(5); // 5 seconds timeout
-                            
-                            // Store reference to success toast so we can dismiss it if needed
-                            *obj_clone.imp().current_success_toast.borrow_mut() = Some(success_toast.clone());
-                            
-                            app_window.toast_overlay().add_toast(success_toast);
-                        }
                     });
-                }
+                });
             } else {
                 eprintln!("DEBUG: In progress branch - current_item={}, total_items={}, completed={}", current_item, total_items, completed);
                 

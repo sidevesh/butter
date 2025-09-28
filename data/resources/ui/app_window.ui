@@ -2,6 +2,10 @@
 <interface>
   <template class="AppWindow" parent="AdwApplicationWindow">
     <property name="title">Butter</property>
+    <property name="default-width">830</property>
+    <property name="default-height">500</property>
+    <property name="width-request">830</property>
+    <property name="height-request">500</property>
     <child>
       <object class="AdwToastOverlay" id="toast_overlay">
         <child>
@@ -9,6 +13,11 @@
             <property name="orientation">vertical</property>
             <child>
               <object class="AppHeaderBar" id="header_bar"/>
+            </child>
+            <child>
+              <object class="SelectionBar" id="selection_bar">
+                <property name="visible">false</property>
+              </object>
             </child>
             <child>
               <object class="AdwViewStack" id="view_stack">

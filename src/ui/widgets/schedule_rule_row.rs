@@ -8,7 +8,7 @@ use crate::rule::GRule;
 mod imp {
 
     use adw::subclass::prelude::*;
-    use adw::traits::PreferencesRowExt;
+    use adw::traits::{PreferencesRowExt, ActionRowExt};
     use gtk::{
         gio,
         glib::{self, ParamSpec, Value},
@@ -64,6 +64,7 @@ mod imp {
             self.parent_constructed();
             let obj = self.obj();
             obj.set_title(obj.rule().name().as_ref());
+            obj.set_subtitle(&obj.rule().description());
             self.switch.set_active(obj.rule().is_enabled());
             
             // Set up action group for menu actions
