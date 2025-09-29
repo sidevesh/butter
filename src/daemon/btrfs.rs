@@ -268,6 +268,8 @@ pub fn send_snapshot_to_sparsefile(
     parent_snapshot_path: Option<&Path>,
     backup_mount_point: &Path,
     connection: Option<Arc<Connection>>,
+    rule_uuid: Option<String>,
+    run_id: Option<uuid::Uuid>,
 ) -> io::Result<()> {
     eprintln!("DEBUG: send_snapshot_to_sparsefile called");
     eprintln!("DEBUG: snapshot_path={}", snapshot_path.display());
@@ -335,6 +337,8 @@ pub fn send_snapshot_to_sparsefile(
     let connection_clone = connection.clone();
     let snapshots_dir_clone = snapshots_dir.clone();
     let snapshot_name_clone = snapshot_name.to_string();
+    let rule_uuid_clone = rule_uuid.clone();
+    let run_id_clone = run_id.clone();
     
     let pipe_handle = thread::spawn(move || -> io::Result<()> {
         use std::io::{BufReader, BufWriter, Read, Write};
@@ -353,9 +357,9 @@ pub fn send_snapshot_to_sparsefile(
                     writer.flush()?;
                     total_bytes += bytes_read as u64;
                     
-                    // Send progress update every 100ms to avoid flooding D-Bus
+                    // Send progress update every 1000ms to avoid flooding D-Bus
                     let now = std::time::Instant::now();
-                    if now.duration_since(last_progress_update) >= Duration::from_millis(100) {
+                    if now.duration_since(last_progress_update) >= Duration::from_millis(1000) {
                         last_progress_update = now;
                         
                         // Calculate transfer rate in MB/s based on time elapsed
@@ -365,14 +369,19 @@ pub fn send_snapshot_to_sparsefile(
                         // Send D-Bus signal for progress update if connection is available
                         if let Some(ref conn) = connection_clone {
                             let conn = conn.clone();
-                            let backup_path = format!("{}/{}", snapshots_dir_clone.display(), snapshot_name_clone);
+                            let _backup_path = format!("{}/{}", snapshots_dir_clone.display(), snapshot_name_clone);
                             
                             // Create a new runtime for signal emission since we're in a blocking context
                             if let Ok(rt) = tokio::runtime::Runtime::new() {
                                 let _ = rt.block_on(async {
                                     send_backup_progress_signal(
                                         &conn,
-                                        &backup_path,
+                                        &rule_uuid_clone.as_ref().map(|s| s.as_str()).unwrap_or(""),
+                                        &run_id_clone.map(|id| id.to_string()).unwrap_or_else(|| "".to_string()),
+                                        &snapshot_name_clone,
+                                        "Transferring data",
+                                        0, // current_item - not applicable here
+                                        100, // total_items - generic percentage
                                         total_bytes,
                                         transfer_rate_mb,
                                         false,
@@ -391,14 +400,19 @@ pub fn send_snapshot_to_sparsefile(
             let elapsed_secs = std::time::Instant::now().duration_since(last_progress_update).as_secs_f64().max(0.001);
             let transfer_rate_mb = (total_bytes as f64) / (1024.0 * 1024.0 * elapsed_secs);
             let conn = conn.clone();
-            let backup_path = format!("{}/{}", snapshots_dir_clone.display(), snapshot_name_clone);
+            let _backup_path = format!("{}/{}", snapshots_dir_clone.display(), snapshot_name_clone);
             
             // Create a new runtime for signal emission since we're in a blocking context
             if let Ok(rt) = tokio::runtime::Runtime::new() {
                 let _ = rt.block_on(async {
                     send_backup_progress_signal(
                         &conn,
-                        &backup_path,
+                        &rule_uuid_clone.as_ref().map(|s| s.as_str()).unwrap_or(""),
+                        &run_id_clone.map(|id| id.to_string()).unwrap_or_else(|| "".to_string()),
+                        &snapshot_name_clone,
+                        "Completed",
+                        100, // current_item - completed
+                        100, // total_items
                         total_bytes,
                         transfer_rate_mb,
                         true, // completed
@@ -466,6 +480,8 @@ pub fn fake_send_snapshot_to_sparsefile(
     parent_snapshot_path: Option<&Path>,
     backup_mount_point: &Path,
     connection: Option<Arc<Connection>>,
+    rule_uuid: Option<String>,
+    run_id: Option<uuid::Uuid>,
 ) -> io::Result<()> {
     eprintln!("DEBUG: fake_send_snapshot_to_sparsefile called");
     eprintln!("DEBUG: snapshot_path={}", snapshot_path.display());
@@ -491,31 +507,72 @@ pub fn fake_send_snapshot_to_sparsefile(
     eprintln!("DEBUG: snapshots_dir={}", snapshots_dir.display());
     eprintln!("DEBUG: snapshot will be received as: {}", snapshot_name);
 
-    eprintln!("DEBUG: Starting fake backup simulation (2 minutes)");
+    eprintln!("DEBUG: Starting fake backup simulation (30 seconds)");
 
-    // Simulate backup over 1 minute (60 seconds)
-    let total_duration = Duration::from_secs(60);
-    let update_interval = Duration::from_millis(100);
+    // Simulate backup over 30 seconds with realistic phases
+    let total_duration = Duration::from_secs(30);
+    let update_interval = Duration::from_millis(1000);
     let total_updates = total_duration.as_millis() / update_interval.as_millis();
     
     // Simulate a 100MB backup for realistic progress display
     let total_fake_bytes = 100 * 1024 * 1024u64; // 100MB
     let bytes_per_update = total_fake_bytes / total_updates as u64;
     
+    // Define backup phases with durations
+    let phases = vec![
+        ("Initializing", Duration::from_secs(5)),
+        ("Reading metadata", Duration::from_secs(10)),
+        ("Transferring data", Duration::from_secs(40)),
+        ("Finalizing", Duration::from_secs(5)),
+    ];
+    
     let connection_clone = connection.clone();
     let snapshots_dir_clone = snapshots_dir.clone();
     let snapshot_name_clone = snapshot_name.to_string();
+    let rule_uuid_clone = rule_uuid.clone();
+    let run_id_clone = run_id.clone();
     
     let simulation_handle = thread::spawn(move || -> io::Result<()> {
         let start_time = std::time::Instant::now();
         let mut total_bytes = 0u64;
         let mut update_count = 0u64;
+        let mut _current_phase_start = start_time;
+        let mut current_phase_index = 0;
         
         while start_time.elapsed() < total_duration {
             thread::sleep(update_interval);
             
             update_count += 1;
             total_bytes = std::cmp::min(total_fake_bytes, bytes_per_update * update_count);
+            
+            // Determine current phase
+            let elapsed = start_time.elapsed();
+            let mut phase_elapsed = Duration::ZERO;
+            let mut phase_name = "Initializing";
+            let mut phase_index = 0;
+            
+            for (idx, (name, duration)) in phases.iter().enumerate() {
+                if elapsed < phase_elapsed + *duration {
+                    phase_name = name;
+                    phase_index = idx;
+                    _current_phase_start = start_time + phase_elapsed;
+                    break;
+                }
+                phase_elapsed += *duration;
+            }
+            
+            // Calculate current item within phase (simulated progress within phase)
+            let phase_progress = if current_phase_index != phase_index {
+                current_phase_index = phase_index;
+                0
+            } else {
+                let phase_duration = phases[phase_index].1;
+                let phase_elapsed = elapsed.saturating_sub(phase_elapsed);
+                ((phase_elapsed.as_millis() * 100) / phase_duration.as_millis()) as u32
+            };
+            
+            let current_item = phase_progress;
+            let total_items = 100; // Represent phase progress as percentage
             
             // Calculate elapsed time and transfer rate
             let elapsed_secs = start_time.elapsed().as_secs_f64().max(0.001);
@@ -524,7 +581,7 @@ pub fn fake_send_snapshot_to_sparsefile(
             // Send D-Bus signal for progress update if connection is available
             if let Some(ref conn) = connection_clone {
                 let conn = conn.clone();
-                let backup_path = format!("{}/{}", snapshots_dir_clone.display(), snapshot_name_clone);
+                let _backup_path = format!("{}/{}", snapshots_dir_clone.display(), snapshot_name_clone);
                 let is_completed = start_time.elapsed() >= total_duration;
                 
                 // Create a new runtime for signal emission since we're in a blocking context
@@ -532,7 +589,12 @@ pub fn fake_send_snapshot_to_sparsefile(
                     let _ = rt.block_on(async {
                         send_backup_progress_signal(
                             &conn,
-                            &backup_path,
+                            &rule_uuid_clone.as_ref().map(|s| s.as_str()).unwrap_or(""),
+                            &run_id_clone.map(|id| id.to_string()).unwrap_or_else(|| "".to_string()),
+                            &snapshot_name_clone,
+                            phase_name,
+                            current_item,
+                            total_items,
                             total_bytes,
                             transfer_rate_mb,
                             is_completed,
@@ -551,14 +613,19 @@ pub fn fake_send_snapshot_to_sparsefile(
             let elapsed_secs = start_time.elapsed().as_secs_f64().max(0.001);
             let transfer_rate_mb = (total_fake_bytes as f64) / (1024.0 * 1024.0 * elapsed_secs);
             let conn = conn.clone();
-            let backup_path = format!("{}/{}", snapshots_dir_clone.display(), snapshot_name_clone);
+            let _backup_path = format!("{}/{}", snapshots_dir_clone.display(), snapshot_name_clone);
             
             // Create a new runtime for signal emission since we're in a blocking context
             if let Ok(rt) = tokio::runtime::Runtime::new() {
                 let _ = rt.block_on(async {
                     send_backup_progress_signal(
                         &conn,
-                        &backup_path,
+                        &rule_uuid_clone.as_ref().map(|s| s.as_str()).unwrap_or(""),
+                        &run_id_clone.map(|id| id.to_string()).unwrap_or_else(|| "".to_string()),
+                        &snapshot_name_clone,
+                        "Completed",
+                        100,
+                        100,
                         total_fake_bytes,
                         transfer_rate_mb,
                         true, // completed
@@ -585,7 +652,12 @@ pub fn fake_send_snapshot_to_sparsefile(
 /// Send D-Bus signal for backup progress updates
 async fn send_backup_progress_signal(
     connection: &Connection,
-    backup_path: &str,
+    rule_uuid: &str,
+    run_id: &str,
+    current_subvolume: &str,
+    current_phase: &str,
+    current_item: u32,
+    total_items: u32,
     bytes_transferred: u64,
     transfer_rate_mb: f64,
     completed: bool,
@@ -596,7 +668,7 @@ async fn send_backup_progress_signal(
         "/org/zhangyuannie/Butter1", // path
         "org.zhangyuannie.Butter1", // interface
         "BackupProgress", // signal name
-        &(backup_path, bytes_transferred, transfer_rate_mb, completed), // body
+        &(rule_uuid, run_id, current_subvolume, current_phase, current_item, total_items, bytes_transferred, transfer_rate_mb, completed), // body
     ).await?;
     
     Ok(())

@@ -360,7 +360,12 @@ impl Service<'static> {
     #[dbus_interface(signal)]
     async fn backup_progress(
         ctxt: &zbus::SignalContext<'_>,
-        backup_path: &str,
+        rule_uuid: &str,
+        run_id: &str,
+        current_subvolume: &str,
+        current_phase: &str,
+        current_item: u32,
+        total_items: u32,
         bytes_transferred: u64,
         transfer_rate_mb: f64,
         completed: bool,

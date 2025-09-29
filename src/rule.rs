@@ -994,6 +994,8 @@ impl Rule {
                             parent_snapshot_path.as_deref(),
                             &Path::new(&resources.sparsefile_mount_point),
                             connection.clone(),
+                            Some(self.uuid.to_string()),
+                            run_id,
                         ) {
                             Ok(_) => {
                                 eprintln!("DEBUG: Backup send completed successfully for {}", snapshot_path.display());
@@ -1096,6 +1098,8 @@ impl RuleSubvolume {
                         parent_snapshot_path.as_deref(),
                         &Path::new(&resources.sparsefile_mount_point),
                         connection.clone(),
+                        Some(rule.uuid.to_string()),
+                        run_id,
                     ) {
                         Ok(_) => {
                             eprintln!("DEBUG: Backup send completed successfully");

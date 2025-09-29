@@ -54,6 +54,7 @@ mod imp {
         pub current_success_toast: RefCell<Option<adw::Toast>>,
         pub current_backup_started_toast: RefCell<Option<adw::Toast>>,
         pub current_backup_completed_toast: RefCell<Option<adw::Toast>>,
+        pub backup_session_active: RefCell<bool>,
     }
 
     impl Default for AppHeaderBar {
@@ -84,6 +85,7 @@ mod imp {
                 current_success_toast: RefCell::new(None),
                 current_backup_started_toast: RefCell::new(None),
                 current_backup_completed_toast: RefCell::new(None),
+                backup_session_active: RefCell::new(false),
             }
         }
     }
@@ -181,6 +183,7 @@ mod imp {
             let progress_button = self.progress_button.clone();
             let current_backup_started_toast = self.current_backup_started_toast.clone();
             let current_backup_completed_toast = self.current_backup_completed_toast.clone();
+            let backup_session_active = self.backup_session_active.clone();
             
             // Create a channel to send progress data from background thread to main thread
             let (sender, receiver) = std::sync::mpsc::channel::<(u64, f64, bool)>();
@@ -323,6 +326,7 @@ mod imp {
                             &progress_button,
                             &current_backup_started_toast,
                             &current_backup_completed_toast,
+                            &backup_session_active,
                             bytes_transferred,
                             transfer_rate_mb,
                             completed
@@ -385,6 +389,7 @@ mod imp {
             progress_button: &gtk::MenuButton,
             current_backup_started_toast: &std::cell::RefCell<Option<adw::Toast>>,
             current_backup_completed_toast: &std::cell::RefCell<Option<adw::Toast>>,
+            backup_session_active: &std::cell::RefCell<bool>,
             bytes_transferred: u64,
             transfer_rate_mb: f64,
             completed: bool,
@@ -399,20 +404,24 @@ mod imp {
                     *backup_in_progress.borrow_mut() = false;
                     *backup_completed.borrow_mut() = true;
                     
-                    // Show backup completed toast only once
-                    if let Some(app_window) = progress_button.root().and_then(|w| w.downcast::<crate::ui::widgets::AppWindow>().ok()) {
-                        // Dismiss the started toast if it exists (for immediate succession)
-                        if let Some(started_toast) = current_backup_started_toast.borrow_mut().take() {
-                            started_toast.dismiss();
+                    // Show backup completed toast only once per session
+                    if *backup_session_active.borrow() {
+                        *backup_session_active.borrow_mut() = false; // End the session
+                        
+                        if let Some(app_window) = progress_button.root().and_then(|w| w.downcast::<crate::ui::widgets::AppWindow>().ok()) {
+                            // Dismiss the started toast if it exists (for immediate succession)
+                            if let Some(started_toast) = current_backup_started_toast.borrow_mut().take() {
+                                started_toast.dismiss();
+                            }
+                            
+                            let toast = adw::Toast::new("Backup completed successfully");
+                            toast.set_timeout(5); // 5 seconds timeout
+                            
+                            // Store reference to the toast so we can dismiss it if needed
+                            *current_backup_completed_toast.borrow_mut() = Some(toast.clone());
+                            
+                            app_window.toast_overlay().add_toast(toast);
                         }
-                        
-                        let toast = adw::Toast::new("Backup completed successfully");
-                        toast.set_timeout(5); // 5 seconds timeout
-                        
-                        // Store reference to the toast so we can dismiss it if needed
-                        *current_backup_completed_toast.borrow_mut() = Some(toast.clone());
-                        
-                        app_window.toast_overlay().add_toast(toast);
                     }
                     
                     // Refresh the subvolumes when backup is completed
@@ -447,11 +456,13 @@ mod imp {
             } else {
                 // Backup in progress
                 let was_in_progress = *backup_in_progress.borrow();
+                let session_active = *backup_session_active.borrow();
                 
-                // Only show started toast on the first progress signal
-                if !was_in_progress {
+                // Only show started toast on the first progress signal of the entire session
+                if !was_in_progress && !session_active {
                     *backup_in_progress.borrow_mut() = true;
                     *backup_completed.borrow_mut() = false;
+                    *backup_session_active.borrow_mut() = true; // Start a new session
                     
                     if let Some(app_window) = progress_button.root().and_then(|w| w.downcast::<crate::ui::widgets::AppWindow>().ok()) {
                         // Dismiss any existing completion toast before showing started toast

@@ -30,7 +30,7 @@ trait Butter1 {
     
     /// Signal for backup progress updates
     #[dbus_proxy(signal)]
-    fn backup_progress(&self, backup_path: &str, bytes_transferred: u64, transfer_rate_mb: f64, completed: bool);
+    fn backup_progress(&self, rule_uuid: &str, run_id: &str, current_subvolume: &str, current_phase: &str, current_item: u32, total_items: u32, bytes_transferred: u64, transfer_rate_mb: f64, completed: bool);
     
     /// Signal for deletion progress updates
     #[dbus_proxy(signal)]
