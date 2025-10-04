@@ -18,7 +18,7 @@ use std::{
 
 use nix::errno::Errno;
 use uuid::Uuid;
-use zbus::Connection;
+use zbus::{Connection, zvariant::Optional};
 
 use crate::{filesystem::Filesystem, subvolume::{SnapshotMetadata, HookExecutionInfo}, write_as_json};
 
@@ -378,12 +378,15 @@ pub fn send_snapshot_to_sparsefile(
                                         &conn,
                                         &rule_uuid_clone.as_ref().map(|s| s.as_str()).unwrap_or(""),
                                         &run_id_clone.map(|id| id.to_string()).unwrap_or_else(|| "".to_string()),
+                                        1, // current_subvolume_index - single subvolume operation
+                                        1, // total_subvolumes - single subvolume operation
                                         &snapshot_name_clone,
+                                        2, // current_phase_index - transferring data (assuming 3 phases: init, transfer, finalize)
+                                        3, // total_phases
                                         "Transferring data",
-                                        0, // current_item - not applicable here
-                                        100, // total_items - generic percentage
-                                        total_bytes,
-                                        transfer_rate_mb,
+                                        Optional::from(Some(total_bytes)), // bytes_transferred - only for transfer phase
+                                        Optional::from(None), // total_bytes unknown during transfer
+                                        Optional::from(Some(transfer_rate_mb)), // transfer_rate_mb - only for transfer phase
                                         false,
                                     ).await
                                 });
@@ -409,12 +412,15 @@ pub fn send_snapshot_to_sparsefile(
                         &conn,
                         &rule_uuid_clone.as_ref().map(|s| s.as_str()).unwrap_or(""),
                         &run_id_clone.map(|id| id.to_string()).unwrap_or_else(|| "".to_string()),
+                        1, // current_subvolume_index - single subvolume operation
+                        1, // total_subvolumes - single subvolume operation
                         &snapshot_name_clone,
+                        3, // current_phase_index - completed (finalize phase)
+                        3, // total_phases
                         "Completed",
-                        100, // current_item - completed
-                        100, // total_items
-                        total_bytes,
-                        transfer_rate_mb,
+                        Optional::from(Some(total_bytes)), // bytes_transferred - final total
+                        Optional::from(Some(total_bytes)), // total_bytes known at completion
+                        Optional::from(Some(transfer_rate_mb)), // transfer_rate_mb - final rate
                         true, // completed
                     ).await
                 });
@@ -562,7 +568,7 @@ pub fn fake_send_snapshot_to_sparsefile(
             }
             
             // Calculate current item within phase (simulated progress within phase)
-            let phase_progress = if current_phase_index != phase_index {
+            let _phase_progress = if current_phase_index != phase_index {
                 current_phase_index = phase_index;
                 0
             } else {
@@ -571,8 +577,8 @@ pub fn fake_send_snapshot_to_sparsefile(
                 ((phase_elapsed.as_millis() * 100) / phase_duration.as_millis()) as u32
             };
             
-            let current_item = phase_progress;
-            let total_items = 100; // Represent phase progress as percentage
+            let _current_item = _phase_progress;
+            let _total_items = 100; // Represent phase progress as percentage
             
             // Calculate elapsed time and transfer rate
             let elapsed_secs = start_time.elapsed().as_secs_f64().max(0.001);
@@ -587,16 +593,26 @@ pub fn fake_send_snapshot_to_sparsefile(
                 // Create a new runtime for signal emission since we're in a blocking context
                 if let Ok(rt) = tokio::runtime::Runtime::new() {
                     let _ = rt.block_on(async {
+                        // Determine if we're in transfer phase to set bytes appropriately
+                        let (bytes_transferred_for_progress, total_bytes_for_progress) = if phase_name == "Transferring data" {
+                            (Optional::from(Some(total_bytes)), Optional::from(Some(total_fake_bytes))) // Show determinate progress for transfer
+                        } else {
+                            (Optional::from(None), Optional::from(None)) // Indeterminate progress for other phases
+                        };
+                        
                         send_backup_progress_signal(
                             &conn,
                             &rule_uuid_clone.as_ref().map(|s| s.as_str()).unwrap_or(""),
                             &run_id_clone.map(|id| id.to_string()).unwrap_or_else(|| "".to_string()),
+                            1, // current_subvolume_index - single subvolume operation
+                            1, // total_subvolumes - single subvolume operation
                             &snapshot_name_clone,
+                            (phase_index + 1) as u32, // current_phase_index (1-based)
+                            phases.len() as u32, // total_phases
                             phase_name,
-                            current_item,
-                            total_items,
-                            total_bytes,
-                            transfer_rate_mb,
+                            bytes_transferred_for_progress,
+                            total_bytes_for_progress,
+                            if phase_name == "Transferring data" { Optional::from(Some(transfer_rate_mb)) } else { Optional::from(None) }, // transfer_rate_mb - only for transfer phase
                             is_completed,
                         ).await
                     });
@@ -622,12 +638,15 @@ pub fn fake_send_snapshot_to_sparsefile(
                         &conn,
                         &rule_uuid_clone.as_ref().map(|s| s.as_str()).unwrap_or(""),
                         &run_id_clone.map(|id| id.to_string()).unwrap_or_else(|| "".to_string()),
+                        1, // current_subvolume_index - single subvolume operation
+                        1, // total_subvolumes - single subvolume operation
                         &snapshot_name_clone,
+                        4, // current_phase_index - completed (final phase)
+                        4, // total_phases (matches the phases vector length)
                         "Completed",
-                        100,
-                        100,
-                        total_fake_bytes,
-                        transfer_rate_mb,
+                        Optional::from(Some(total_fake_bytes)), // bytes_transferred - final total
+                        Optional::from(Some(total_fake_bytes)), // total_bytes known at completion
+                        Optional::from(Some(transfer_rate_mb)), // transfer_rate_mb - final rate
                         true, // completed
                     ).await
                 });
@@ -654,12 +673,15 @@ async fn send_backup_progress_signal(
     connection: &Connection,
     rule_uuid: &str,
     run_id: &str,
+    current_subvolume_index: u32,
+    total_subvolumes: u32,
     current_subvolume: &str,
+    current_phase_index: u32,
+    total_phases: u32,
     current_phase: &str,
-    current_item: u32,
-    total_items: u32,
-    bytes_transferred: u64,
-    transfer_rate_mb: f64,
+    bytes_transferred: Optional<u64>, // None for non-transfer phases
+    total_bytes: Optional<u64>, // None for indeterminate progress
+    transfer_rate_mb: Optional<f64>, // None for non-transfer phases
     completed: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // Emit the signal directly using the connection
@@ -668,7 +690,7 @@ async fn send_backup_progress_signal(
         "/org/zhangyuannie/Butter1", // path
         "org.zhangyuannie.Butter1", // interface
         "BackupProgress", // signal name
-        &(rule_uuid, run_id, current_subvolume, current_phase, current_item, total_items, bytes_transferred, transfer_rate_mb, completed), // body
+        &(rule_uuid, run_id, current_subvolume_index, total_subvolumes, current_subvolume, current_phase_index, total_phases, current_phase, bytes_transferred, total_bytes, transfer_rate_mb, completed), // body
     ).await?;
     
     Ok(())
@@ -679,12 +701,15 @@ pub fn send_backup_progress_sync(
     connection: Option<Arc<Connection>>,
     rule_uuid: Option<String>,
     run_id: Option<uuid::Uuid>,
+    current_subvolume_index: u32,
+    total_subvolumes: u32,
     current_subvolume: &str,
+    current_phase_index: u32,
+    total_phases: u32,
     current_phase: &str,
-    current_item: u32,
-    total_items: u32,
-    bytes_transferred: u64,
-    transfer_rate_mb: f64,
+    bytes_transferred: Optional<u64>, // None for non-transfer phases
+    total_bytes: Optional<u64>, // None for indeterminate progress
+    transfer_rate_mb: Optional<f64>, // None for non-transfer phases
     completed: bool,
 ) {
     if let Some(ref conn) = connection {
@@ -697,11 +722,14 @@ pub fn send_backup_progress_sync(
                     conn,
                     &rule_uuid_str,
                     &run_id_str,
+                    current_subvolume_index,
+                    total_subvolumes,
                     current_subvolume,
+                    current_phase_index,
+                    total_phases,
                     current_phase,
-                    current_item,
-                    total_items,
                     bytes_transferred,
+                    total_bytes,
                     transfer_rate_mb,
                     completed,
                 ).await

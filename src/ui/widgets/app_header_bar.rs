@@ -200,7 +200,7 @@ mod imp {
             let current_run_id = self.current_run_id.clone();
             
             // Create a channel to send progress data from background thread to main thread
-            let (sender, receiver) = std::sync::mpsc::channel::<(String, String, String, String, u32, u32, u64, f64, bool)>();
+            let (sender, receiver) = std::sync::mpsc::channel::<(String, String, u32, u32, String, u32, u32, String, Option<u64>, Option<u64>, Option<f64>, bool)>();
             
             // Create a channel for deletion progress updates
             let (deletion_sender, deletion_receiver) = std::sync::mpsc::channel::<(String, u32, u32, bool, bool, String)>();
@@ -230,12 +230,15 @@ mod imp {
                                                             if let Err(e) = sender.send((
                                                                 args.rule_uuid.to_string(),
                                                                 args.run_id.to_string(),
+                                                                args.current_subvolume_index,
+                                                                args.total_subvolumes,
                                                                 args.current_subvolume.to_string(),
+                                                                args.current_phase_index,
+                                                                args.total_phases,
                                                                 args.current_phase.to_string(),
-                                                                args.current_item,
-                                                                args.total_items,
-                                                                args.bytes_transferred, 
-                                                                args.transfer_rate_mb, 
+                                                                args.bytes_transferred.into(), // Convert Optional<u64> to Option<u64>
+                                                                args.total_bytes.into(), // Convert Optional<u64> to Option<u64>
+                                                                args.transfer_rate_mb.into(), // Convert Optional<f64> to Option<f64>
                                                                 args.completed
                                                             )) {
                                                                 eprintln!("DEBUG: Failed to send progress data to main thread: {}", e);
@@ -334,7 +337,7 @@ mod imp {
             glib::source::idle_add_local(move || {
                 // Check for new progress data from background thread
                 match receiver.try_recv() {
-                    Ok((rule_uuid, run_id, current_subvolume, current_phase_str, current_item, total_items, bytes_transferred, transfer_rate_mb, completed)) => {
+                    Ok((rule_uuid, run_id, current_subvolume_index, total_subvolumes, current_subvolume, current_phase_index, total_phases, current_phase_str, bytes_transferred, total_bytes, transfer_rate_mb, completed)) => {
                         Self::update_progress_ui(
                             &progress_icon,
                             &check_icon,
@@ -357,11 +360,14 @@ mod imp {
                             &current_run_id,
                             rule_uuid,
                             run_id,
+                            current_subvolume_index,
+                            total_subvolumes,
                             current_subvolume,
+                            current_phase_index,
+                            total_phases,
                             current_phase_str,
-                            current_item,
-                            total_items,
                             bytes_transferred,
+                            total_bytes,
                             transfer_rate_mb,
                             completed
                         );
@@ -430,12 +436,15 @@ mod imp {
             current_run_id: &std::cell::RefCell<Option<String>>,
             _rule_uuid: String,
             run_id: String,
+            current_subvolume_index: u32,
+            total_subvolumes: u32,
             current_subvolume: String,
+            current_phase_index: u32,
+            total_phases: u32,
             current_phase_str: String,
-            current_item: u32,
-            total_items: u32,
-            bytes_transferred: u64,
-            transfer_rate_mb: f64,
+            bytes_transferred: Option<u64>,
+            total_bytes: Option<u64>,
+            transfer_rate_mb: Option<f64>,
             completed: bool,
         ) {
             // Update current run ID if it's new
@@ -452,11 +461,17 @@ mod imp {
             }
             drop(stored_run_id);
             
-            // Update current phase display
-            let phase_display = if current_subvolume == "all" {
-                current_phase_str.clone()
+            // Update current phase display with subvolume and phase progress
+            let phase_display = if total_subvolumes > 1 {
+                format!("({}/{}) {}: Phase {}/{} - {}", 
+                    current_subvolume_index, total_subvolumes, 
+                    current_subvolume, 
+                    current_phase_index, total_phases, 
+                    current_phase_str)
             } else {
-                format!("{}: {}", current_subvolume, current_phase_str)
+                format!("Phase {}/{} - {}", 
+                    current_phase_index, total_phases, 
+                    current_phase_str)
             };
             current_phase_label.set_text(&phase_display);
             
@@ -593,15 +608,56 @@ mod imp {
                 // Switch to progress view in popover
                 progress_stack.set_visible_child_name("progress");
                 
-                // Update progress bar and percentage
-                if total_items > 0 {
-                    let fraction = current_item as f64 / total_items as f64;
-                    progress_bar.set_fraction(fraction);
-                    progress_percentage.set_text(&format!("{}%", (fraction * 100.0) as i32));
+                // Update progress bar and percentage based on total_bytes availability
+                if let Some(total) = total_bytes {
+                    // Determinate progress for transfer phase
+                    if total > 0 {
+                        if let Some(transferred) = bytes_transferred {
+                            let fraction = transferred as f64 / total as f64;
+                            progress_bar.set_fraction(fraction);
+                            let mb_transferred = transferred as f64 / (1024.0 * 1024.0);
+                            let mb_total = total as f64 / (1024.0 * 1024.0);
+                            if let Some(rate) = transfer_rate_mb {
+                                progress_percentage.set_text(&format!("{:.1}% ({:.1}/{:.1} MB at {:.1} MB/s)", 
+                                    fraction * 100.0, mb_transferred, mb_total, rate));
+                            } else {
+                                progress_percentage.set_text(&format!("{:.1}% ({:.1}/{:.1} MB)", 
+                                    fraction * 100.0, mb_transferred, mb_total));
+                            }
+                        } else {
+                            progress_bar.set_fraction(0.0);
+                            let mb_total = total as f64 / (1024.0 * 1024.0);
+                            progress_percentage.set_text(&format!("Starting transfer ({:.1} MB)", mb_total));
+                        }
+                    } else {
+                        progress_bar.set_fraction(0.0);
+                        progress_percentage.set_text("0%");
+                    }
                 } else {
-                    // Show transfer rate when no specific progress items
-                    let mb_transferred = bytes_transferred as f64 / (1024.0 * 1024.0);
-                    progress_percentage.set_text(&format!("{:.1} MB/s ({:.1} MB)", transfer_rate_mb, mb_transferred));
+                    // Indeterminate progress for non-transfer phases
+                    progress_bar.pulse(); // Show pulsing animation
+                    if let Some(transferred) = bytes_transferred {
+                        let mb_transferred = transferred as f64 / (1024.0 * 1024.0);
+                        if let Some(rate) = transfer_rate_mb {
+                            if rate > 0.0 {
+                                progress_percentage.set_text(&format!("{:.1} MB/s ({:.1} MB)", rate, mb_transferred));
+                            } else {
+                                progress_percentage.set_text(&format!("{:.1} MB", mb_transferred));
+                            }
+                        } else {
+                            progress_percentage.set_text(&format!("{:.1} MB", mb_transferred));
+                        }
+                    } else {
+                        if let Some(rate) = transfer_rate_mb {
+                            if rate > 0.0 {
+                                progress_percentage.set_text(&format!("{:.1} MB/s", rate));
+                            } else {
+                                progress_percentage.set_text("Processing...");
+                            }
+                        } else {
+                            progress_percentage.set_text("Processing...");
+                        }
+                    }
                 }
                 
                 // Show the progress button if not already visible

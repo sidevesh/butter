@@ -1,7 +1,7 @@
 mod name;
 mod object;
 pub use object::GRule;
-use zbus::zvariant;
+use zbus::{zvariant, zvariant::Optional};
 
 use std::{cmp, fs, io::{Result, ErrorKind, Read}, os::unix::prelude::OsStrExt, os::unix::fs::PermissionsExt, path::{Path, PathBuf}, process::{Command, exit}};
 
@@ -931,21 +931,104 @@ impl Rule {
         eprintln!("DEBUG: snapshot_with_connection called with force_run={}, has_connection={}", force_run, connection.is_some());
         eprintln!("DEBUG: processing {} subvolumes", self.subvolumes.len());
         
+        // Check power availability FIRST, before any progress updates
+        if !force_run && !self.snapshot_on_battery && !is_power_available() {
+            log::info!("snapshot skipped because power is not available");
+            eprintln!("DEBUG: snapshot skipped due to power check");
+            return;
+        }
+        eprintln!("DEBUG: power check passed, proceeding with snapshot");
+        
         // Generate a run_id for this scheduled run to group all snapshots created together
         let run_id = Some(Uuid::new_v4());
         eprintln!("DEBUG: generated run_id: {:?}", run_id);
         
+        // Calculate total phases dynamically based on configuration
+        let has_smb_backup = !self.smb_server.is_empty() && 
+                                            !self.smb_share.is_empty() && 
+                                            !self.smb_location.is_empty();
+        let has_pre_hook = !self.pre_snapshot.is_empty();
+        let has_post_hook = !self.post_snapshot.is_empty();
+        
+        let mut total_phases = 3; // Base phases: start, snapshot, complete
+        
+        // Add SMB phases if SMB backup is configured
+        if has_smb_backup {
+            total_phases += 3; // SMB mount + transfer + cleanup phases
+        }
+        
+        // Add hook phases if configured (hooks execute per subvolume)
+        if has_pre_hook {
+            total_phases += 1; // Pre-hook phase
+        }
+        if has_post_hook {
+            total_phases += 1; // Post-hook phase
+        }
+        
+        eprintln!("DEBUG: Calculated total_phases={} (SMB={}, pre_hook={}, post_hook={})", 
+                  total_phases, has_smb_backup, has_pre_hook, has_post_hook);
+        
+        // Calculate dynamic phase indices sequentially
+        let mut phase_index = 1;
+        
+        // Phase 1: Backup started
+        let start_phase = phase_index;
+        phase_index += 1;
+        
+        // Phase 2: Pre-hook (if configured)
+        let pre_hook_phase_index = if has_pre_hook { 
+            let p = phase_index; 
+            phase_index += 1; 
+            p 
+        } else { 0 };
+        
+        // Phase 3 (or 2 if no pre-hook): Snapshot creation
+        let snapshot_phase_index = phase_index;
+        phase_index += 1;
+        
+        // Phase 4 (or 3): Post-hook (if configured)
+        let post_hook_phase_index = if has_post_hook { 
+            let p = phase_index; 
+            phase_index += 1; 
+            p 
+        } else { 0 };
+        
+        // SMB phases (if configured)
+        let smb_mount_phase_index = if has_smb_backup { 
+            let p = phase_index; 
+            phase_index += 1; 
+            p 
+        } else { 0 };
+        
+        let transfer_phase_index = if has_smb_backup { 
+            let p = phase_index; 
+            phase_index += 1; 
+            p 
+        } else { 0 };
+        
+        let smb_cleanup_phase_index = if has_smb_backup { 
+            let p = phase_index; 
+            phase_index += 1; 
+            p 
+        } else { 0 };
+        
+        // Final phase: Completion
+        let completion_phase_index = phase_index;
+
         // Send backup started signal
         crate::daemon::btrfs::send_backup_progress_sync(
             connection.clone(),
             Some(self.uuid.to_string()),
             run_id,
+            1, // current_subvolume_index - overall start
+            self.subvolumes.len() as u32, // total_subvolumes - actual count
             "all",
+            start_phase, // current_phase_index - initial phase
+            total_phases, // dynamic total_phases
             "Backup started",
-            0,
-            100,
-            0,
-            0.0,
+            Optional::from(None), // bytes_transferred - not needed for start phase
+            Optional::from(None), // indeterminate for initialization
+            Optional::from(None), // transfer_rate_mb - not applicable for start phase
             false,
         );
         
@@ -961,12 +1044,15 @@ impl Rule {
                 connection.clone(),
                 Some(self.uuid.to_string()),
                 run_id,
+                (index + 1) as u32, // current_subvolume_index (1-based)
+                self.subvolumes.len() as u32, // total_subvolumes
                 subvol_name,
+                snapshot_phase_index, // current_phase_index - snapshot creation phase
+                total_phases, // dynamic total_phases
                 "Preparing snapshot",
-                index as u32,
-                self.subvolumes.len() as u32,
-                0,
-                0.0,
+                Optional::from(None), // bytes_transferred - not needed for preparation
+                Optional::from(None), // indeterminate for preparation
+                Optional::from(None), // transfer_rate_mb - not applicable for preparation
                 false,
             );
             
@@ -982,16 +1068,19 @@ impl Rule {
                 connection.clone(),
                 Some(self.uuid.to_string()),
                 run_id,
+                (index + 1) as u32, // current_subvolume_index (1-based)
+                self.subvolumes.len() as u32, // total_subvolumes
                 subvol_name,
+                snapshot_phase_index, // current_phase_index - snapshot creation phase
+                total_phases, // dynamic total_phases
                 "Creating snapshot",
-                index as u32,
-                self.subvolumes.len() as u32,
-                0,
-                0.0,
+                Optional::from(None), // bytes_transferred - not needed for creation
+                Optional::from(None), // indeterminate for creation
+                Optional::from(None), // transfer_rate_mb - not applicable for creation
                 false,
             );
             
-            let ret = subvol.snapshot_local_only(self, force_run, connection.clone(), run_id);
+            let ret = subvol.snapshot_local_only(self, force_run, connection.clone(), run_id, total_phases, pre_hook_phase_index, post_hook_phase_index);
             match ret {
                 Ok(snapshot_path) => {
                     created_snapshots.push(snapshot_path);
@@ -1002,12 +1091,15 @@ impl Rule {
                         connection.clone(),
                         Some(self.uuid.to_string()),
                         run_id,
+                        (index + 1) as u32, // current_subvolume_index (1-based)
+                        self.subvolumes.len() as u32, // total_subvolumes
                         subvol_name,
+                        snapshot_phase_index, // current_phase_index - snapshot creation phase
+                        total_phases, // dynamic total_phases
                         "Snapshot created",
-                        (index + 1) as u32,
-                        self.subvolumes.len() as u32,
-                        0,
-                        0.0,
+                        Optional::from(None), // bytes_transferred - not needed for completion notification
+                        Optional::from(None), // indeterminate for completion notification
+                        Optional::from(None), // transfer_rate_mb - not applicable for completion
                         false,
                     );
                 }
@@ -1023,26 +1115,8 @@ impl Rule {
         }
         
         // Second phase: Handle external backup if configured
-        let should_prepare_external_backup = !self.smb_server.is_empty() && 
-                                            !self.smb_share.is_empty() && 
-                                            !self.smb_location.is_empty();
-        
-        if should_prepare_external_backup && !created_snapshots.is_empty() {
+        if has_smb_backup && !created_snapshots.is_empty() {
             eprintln!("DEBUG: SMB fields configured, preparing external backup resources for batch operation");
-            
-            // Send progress for SMB preparation
-            crate::daemon::btrfs::send_backup_progress_sync(
-                connection.clone(),
-                Some(self.uuid.to_string()),
-                run_id,
-                "all",
-                "Preparing SMB connection",
-                0,
-                100,
-                0,
-                0.0,
-                false,
-            );
             
             let smb_username = if self.smb_username.is_empty() { None } else { Some(self.smb_username.as_str()) };
             let smb_password = if self.smb_password.is_empty() { None } else { Some(self.smb_password.as_str()) };
@@ -1052,12 +1126,15 @@ impl Rule {
                 connection.clone(),
                 Some(self.uuid.to_string()),
                 run_id,
+                1, // current_subvolume_index - all subvolumes
+                1, // total_subvolumes - combined operation
                 "all",
+                smb_mount_phase_index, // current_phase_index - SMB mounting phase
+                total_phases, // dynamic total_phases
                 "Mounting SMB share",
-                10,
-                100,
-                0,
-                0.0,
+                Optional::from(None), // bytes_transferred - not needed for mounting
+                Optional::from(None), // indeterminate for mounting
+                Optional::from(None), // transfer_rate_mb - not applicable for mounting
                 false,
             );
             
@@ -1076,12 +1153,15 @@ impl Rule {
                         connection.clone(),
                         Some(self.uuid.to_string()),
                         run_id,
+                        1, // current_subvolume_index - starting external backup
+                        self.subvolumes.len() as u32, // total_subvolumes - actual count
                         "all",
+                        smb_mount_phase_index, // current_phase_index - mounting complete
+                        total_phases, // dynamic total_phases
                         "Sparsefile mounted",
-                        20,
-                        100,
-                        0,
-                        0.0,
+                        Optional::from(None), // bytes_transferred - not needed for mounting completion
+                        Optional::from(None), // indeterminate for mounting completion
+                        Optional::from(None), // transfer_rate_mb - not applicable for mounting completion
                         false,
                     );
                     
@@ -1098,12 +1178,15 @@ impl Rule {
                             connection.clone(),
                             Some(self.uuid.to_string()),
                             run_id,
+                            (snapshot_index + 1) as u32, // current_subvolume_index for this snapshot
+                            created_snapshots.len() as u32, // total_subvolumes being transferred
                             snapshot_name,
+                            transfer_phase_index, // current_phase_index - transfer phase
+                            total_phases, // dynamic total_phases
                             "Starting backup transfer",
-                            30 + (snapshot_index * 60 / created_snapshots.len()) as u32,
-                            100,
-                            0,
-                            0.0,
+                            Optional::from(None), // bytes_transferred - not available at start
+                            Optional::from(None), // indeterminate for transfer start
+                            Optional::from(None), // transfer_rate_mb - not available at start
                             false,
                         );
                         
@@ -1126,12 +1209,15 @@ impl Rule {
                                     connection.clone(),
                                     Some(self.uuid.to_string()),
                                     run_id,
+                                    (snapshot_index + 1) as u32, // current_subvolume_index for this snapshot
+                                    created_snapshots.len() as u32, // total_subvolumes being transferred
                                     snapshot_name,
+                                    transfer_phase_index, // current_phase_index - transfer phase
+                                    total_phases, // dynamic total_phases
                                     "Backup transfer completed",
-                                    30 + ((snapshot_index + 1) * 60 / created_snapshots.len()) as u32,
-                                    100,
-                                    0,
-                                    0.0,
+                                    Optional::from(None), // bytes_transferred - completion notification
+                                    Optional::from(None), // completion notification
+                                    Optional::from(None), // transfer_rate_mb - not available for completion notification
                                     false,
                                 );
                             },
@@ -1156,6 +1242,24 @@ impl Rule {
                     
                     // Clean up external backup resources after all snapshots are processed
                     eprintln!("DEBUG: Cleaning up external backup resources after batch operation");
+                    
+                    // Send progress for SMB cleanup
+                    crate::daemon::btrfs::send_backup_progress_sync(
+                        connection.clone(),
+                        Some(self.uuid.to_string()),
+                        run_id,
+                        1, // current_subvolume_index - all subvolumes
+                        1, // total_subvolumes - combined operation
+                        "all",
+                        smb_cleanup_phase_index, // current_phase_index - SMB cleanup phase
+                        total_phases, // dynamic total_phases
+                        "Cleaning up SMB resources",
+                        Optional::from(None), // bytes_transferred - not needed for cleanup
+                        Optional::from(None), // indeterminate for cleanup
+                        Optional::from(None), // transfer_rate_mb - not applicable for cleanup
+                        false,
+                    );
+                    
                     cleanup_external_backup_resources(
                         &resources.smb_mount_point, 
                         true, // SMB was mounted
@@ -1167,18 +1271,21 @@ impl Rule {
                     );
                     eprintln!("DEBUG: External backup resources cleaned up after batch operation");
                     
-                    // Send final backup completed signal
+                    // Send progress for SMB cleanup completed
                     crate::daemon::btrfs::send_backup_progress_sync(
                         connection.clone(),
                         Some(self.uuid.to_string()),
                         run_id,
+                        self.subvolumes.len() as u32, // current_subvolume_index - all completed
+                        self.subvolumes.len() as u32, // total_subvolumes - actual count
                         "all",
-                        "Backup completed successfully",
-                        100,
-                        100,
-                        0,
-                        0.0,
-                        true,
+                        smb_cleanup_phase_index, // current_phase_index - SMB cleanup phase
+                        total_phases, // dynamic total_phases
+                        "SMB cleanup completed",
+                        Optional::from(None), // bytes_transferred - not needed for cleanup completion
+                        Optional::from(None), // indeterminate for cleanup completion
+                        Optional::from(None), // transfer_rate_mb - not applicable for cleanup completion
+                        false,
                     );
                 }
                 Err(err) => {
@@ -1186,18 +1293,41 @@ impl Rule {
                     log::error!("Failed to prepare external backup resources: {}", err);
                 }
             }
+        }
+        
+        // Send final completion signals
+        if has_smb_backup && !created_snapshots.is_empty() {
+            // Send final backup completed signal
+            crate::daemon::btrfs::send_backup_progress_sync(
+                connection.clone(),
+                Some(self.uuid.to_string()),
+                run_id,
+                self.subvolumes.len() as u32, // current_subvolume_index - all completed
+                self.subvolumes.len() as u32, // total_subvolumes - actual count
+                "all",
+                completion_phase_index, // current_phase_index - completion phase
+                total_phases, // dynamic total_phases
+                "Backup completed successfully",
+                Optional::from(None), // bytes_transferred - completion notification
+                Optional::from(None), // completion notification
+                Optional::from(None), // transfer_rate_mb - not applicable for final completion
+                true,
+            );
         } else if !created_snapshots.is_empty() {
             // Send completion signal even when no external backup is configured
             crate::daemon::btrfs::send_backup_progress_sync(
                 connection.clone(),
                 Some(self.uuid.to_string()),
                 run_id,
+                self.subvolumes.len() as u32, // current_subvolume_index - all completed
+                self.subvolumes.len() as u32, // total_subvolumes - actual count
                 "all",
+                completion_phase_index, // current_phase_index - completion phase
+                total_phases, // dynamic total_phases
                 "Snapshot creation completed",
-                100,
-                100,
-                0,
-                0.0,
+                Optional::from(None), // bytes_transferred - completion notification
+                Optional::from(None), // completion notification
+                Optional::from(None), // transfer_rate_mb - not applicable for local completion
                 true,
             );
         }
@@ -1228,14 +1358,13 @@ pub struct RuleSubvolume {
 impl RuleSubvolume {
     fn snapshot(&self, rule: &Rule, force_run: bool, connection: Option<std::sync::Arc<zbus::Connection>>, run_id: Option<Uuid>) -> anyhow::Result<()> {
         // For backward compatibility, call snapshot_local_only and handle external backup individually
-        let snapshot_path = self.snapshot_local_only(rule, force_run, connection.clone(), run_id)?;
+        let snapshot_path = self.snapshot_local_only(rule, force_run, connection.clone(), run_id, 3, 0, 0)?;
         
         // Handle external backup for single snapshot (legacy behavior)
-        let should_prepare_external_backup = !rule.smb_server.is_empty() && 
+        let has_smb_backup = !rule.smb_server.is_empty() && 
                                             !rule.smb_share.is_empty() && 
                                             !rule.smb_location.is_empty();
-        
-        if should_prepare_external_backup {
+        if has_smb_backup {
             eprintln!("DEBUG: SMB fields configured, preparing external backup resources for single snapshot");
             let smb_username = if rule.smb_username.is_empty() { None } else { Some(rule.smb_username.as_str()) };
             let smb_password = if rule.smb_password.is_empty() { None } else { Some(rule.smb_password.as_str()) };
@@ -1308,7 +1437,7 @@ impl RuleSubvolume {
         Ok(())
     }
 
-    fn snapshot_local_only(&self, rule: &Rule, force_run: bool, connection: Option<std::sync::Arc<zbus::Connection>>, run_id: Option<Uuid>) -> anyhow::Result<PathBuf> {
+    fn snapshot_local_only(&self, rule: &Rule, force_run: bool, connection: Option<std::sync::Arc<zbus::Connection>>, run_id: Option<Uuid>, total_phases: u32, pre_hook_phase_index: u32, post_hook_phase_index: u32) -> anyhow::Result<PathBuf> {
         eprintln!("DEBUG: RuleSubvolume::snapshot_local_only called with force_run={}", force_run);
         eprintln!("DEBUG: rule.snapshot_on_battery={}", rule.snapshot_on_battery);
         eprintln!("DEBUG: is_power_available()={}", is_power_available());
@@ -1331,6 +1460,25 @@ impl RuleSubvolume {
             
             // Execute pre-snapshot hook
             if !rule.pre_snapshot.is_empty() {
+                // Send progress signal before pre-hook execution
+                if let Some(conn) = &connection {
+                    crate::daemon::btrfs::send_backup_progress_sync(
+                        Some(conn.clone()),
+                        Some(rule.uuid.to_string()),
+                        run_id,
+                        1, // current_subvolume_index - this subvolume
+                        1, // total_subvolumes - per subvolume operation  
+                        &self.path.file_name().and_then(|name| name.to_str()).unwrap_or("unknown"),
+                        pre_hook_phase_index, // current_phase_index - pre-hook phase
+                        total_phases, // total_phases from main function
+                        "Executing pre-snapshot hook",
+                        Optional::from(None), // bytes_transferred - not needed for hook execution
+                        Optional::from(None), // indeterminate for hook execution
+                        Optional::from(None), // transfer_rate_mb - not applicable for hook execution
+                        false,
+                    );
+                }
+                
                 // If pre_snapshot is a file path, ensure that the script is only writable by root to prevent tampering
                 let pre_snapshot_path = PathBuf::from(&rule.pre_snapshot);
                 if pre_snapshot_path.exists() && pre_snapshot_path.is_file() {
@@ -1365,6 +1513,25 @@ impl RuleSubvolume {
                             }
                             return Err(anyhow::anyhow!("Pre Snapshot script failed"));
                         }
+                        
+                        // Send progress signal after successful pre-hook execution
+                        if let Some(conn) = &connection {
+                            crate::daemon::btrfs::send_backup_progress_sync(
+                                Some(conn.clone()),
+                                Some(rule.uuid.to_string()),
+                                run_id,
+                                1, // current_subvolume_index - this subvolume
+                                1, // total_subvolumes - per subvolume operation
+                                &self.path.file_name().and_then(|name| name.to_str()).unwrap_or("unknown"),
+                                pre_hook_phase_index, // current_phase_index - pre-hook phase
+                                total_phases, // total_phases from main function
+                                "Pre-snapshot hook completed",
+                                Optional::from(None), // bytes_transferred - not needed for hook completion
+                                Optional::from(None), // indeterminate for hook completion
+                                Optional::from(None), // transfer_rate_mb - not applicable for hook completion
+                                false,
+                            );
+                        }
                     }
                     Err(e) => {
                         pre_hook_info.stderr = format!("Failed to execute: {}", e);
@@ -1381,6 +1548,25 @@ impl RuleSubvolume {
                     
                     // Execute post-snapshot hook
                     if !rule.post_snapshot.is_empty() {
+                        // Send progress signal before post-hook execution
+                        if let Some(conn) = &connection {
+                            crate::daemon::btrfs::send_backup_progress_sync(
+                                Some(conn.clone()),
+                                Some(rule.uuid.to_string()),
+                                run_id,
+                                1, // current_subvolume_index - this subvolume
+                                1, // total_subvolumes - per subvolume operation
+                                &self.path.file_name().and_then(|name| name.to_str()).unwrap_or("unknown"),
+                                post_hook_phase_index, // current_phase_index - post-hook phase
+                                total_phases, // total_phases from main function
+                                "Executing post-snapshot hook",
+                                Optional::from(None), // bytes_transferred - not needed for hook execution
+                                Optional::from(None), // indeterminate for hook execution
+                                Optional::from(None), // transfer_rate_mb - not applicable for hook execution
+                                false,
+                            );
+                        }
+                        
                         // If post_snapshot is a file path, ensure that the script is only writable by root to prevent tampering
                         let post_snapshot_path = PathBuf::from(&rule.post_snapshot);
                         if post_snapshot_path.exists() && post_snapshot_path.is_file() {
@@ -1410,6 +1596,25 @@ impl RuleSubvolume {
                                 post_hook_info.stderr = format!("Failed to execute: {}", e);
                                 eprintln!("failed to run Post Snapshot script: {}", e);
                             }
+                        }
+                        
+                        // Send progress signal after post-hook execution (success or failure)
+                        if let Some(conn) = &connection {
+                            crate::daemon::btrfs::send_backup_progress_sync(
+                                Some(conn.clone()),
+                                Some(rule.uuid.to_string()),
+                                run_id,
+                                1, // current_subvolume_index - this subvolume
+                                1, // total_subvolumes - per subvolume operation
+                                &self.path.file_name().and_then(|name| name.to_str()).unwrap_or("unknown"),
+                                post_hook_phase_index, // current_phase_index - post-hook phase
+                                total_phases, // total_phases from main function
+                                "Post-snapshot hook completed",
+                                Optional::from(None), // bytes_transferred - not needed for hook completion
+                                Optional::from(None), // indeterminate for hook completion
+                                Optional::from(None), // transfer_rate_mb - not applicable for hook completion
+                                false,
+                            );
                         }
                     }
                     
