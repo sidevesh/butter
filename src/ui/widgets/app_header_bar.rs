@@ -1,4 +1,4 @@
-use gtk::{glib, subclass::prelude::*, prelude::*};
+use gtk::{glib, subclass::prelude::*};
 
 mod imp {
     use adw::subclass::prelude::*;
@@ -37,6 +37,10 @@ mod imp {
         #[template_child]
         pub progress_percentage: TemplateChild<gtk::Label>,
         #[template_child]
+        pub current_phase_label: TemplateChild<gtk::Label>,
+        #[template_child]
+        pub phase_history_list: TemplateChild<gtk::ListBox>,
+        #[template_child]
         pub completion_status_label: TemplateChild<gtk::Label>,
         #[template_child]
         pub completion_time_label: TemplateChild<gtk::Label>,
@@ -54,7 +58,9 @@ mod imp {
         pub current_success_toast: RefCell<Option<adw::Toast>>,
         pub current_backup_started_toast: RefCell<Option<adw::Toast>>,
         pub current_backup_completed_toast: RefCell<Option<adw::Toast>>,
-        pub backup_session_active: RefCell<bool>,
+        pub current_phase: RefCell<String>,
+        pub phase_history: RefCell<Vec<(String, String)>>, // (timestamp, phase)
+        pub current_run_id: RefCell<Option<String>>,
     }
 
     impl Default for AppHeaderBar {
@@ -70,6 +76,8 @@ mod imp {
                 progress_stack: TemplateChild::default(),
                 progress_bar: TemplateChild::default(),
                 progress_percentage: TemplateChild::default(),
+                current_phase_label: TemplateChild::default(),
+                phase_history_list: TemplateChild::default(),
                 completion_status_label: TemplateChild::default(),
                 completion_time_label: TemplateChild::default(),
                 schedule_name_label: TemplateChild::default(),
@@ -85,7 +93,9 @@ mod imp {
                 current_success_toast: RefCell::new(None),
                 current_backup_started_toast: RefCell::new(None),
                 current_backup_completed_toast: RefCell::new(None),
-                backup_session_active: RefCell::new(false),
+                current_phase: RefCell::new(String::new()),
+                phase_history: RefCell::new(Vec::new()),
+                current_run_id: RefCell::new(None),
             }
         }
     }
@@ -173,6 +183,8 @@ mod imp {
             let check_icon = self.check_icon.clone();
             let progress_bar = self.progress_bar.clone();
             let progress_percentage = self.progress_percentage.clone();
+            let current_phase_label = self.current_phase_label.clone();
+            let phase_history_list = self.phase_history_list.clone();
             let progress_stack = self.progress_stack.clone();
             let completion_status_label = self.completion_status_label.clone();
             let completion_time_label = self.completion_time_label.clone();
@@ -183,10 +195,12 @@ mod imp {
             let progress_button = self.progress_button.clone();
             let current_backup_started_toast = self.current_backup_started_toast.clone();
             let current_backup_completed_toast = self.current_backup_completed_toast.clone();
-            let backup_session_active = self.backup_session_active.clone();
+            let current_phase = self.current_phase.clone();
+            let phase_history = self.phase_history.clone();
+            let current_run_id = self.current_run_id.clone();
             
             // Create a channel to send progress data from background thread to main thread
-            let (sender, receiver) = std::sync::mpsc::channel::<(u64, f64, bool)>();
+            let (sender, receiver) = std::sync::mpsc::channel::<(String, String, String, String, u32, u32, u64, f64, bool)>();
             
             // Create a channel for deletion progress updates
             let (deletion_sender, deletion_receiver) = std::sync::mpsc::channel::<(String, u32, u32, bool, bool, String)>();
@@ -212,8 +226,18 @@ mod imp {
                                                 Some(signal) => {
                                                     match signal.args() {
                                                         Ok(args) => {
-                                                            // Send progress data to main thread
-                                                            if let Err(e) = sender.send((args.bytes_transferred, args.transfer_rate_mb, args.completed)) {
+                                                            // Send progress data to main thread with all new parameters
+                                                            if let Err(e) = sender.send((
+                                                                args.rule_uuid.to_string(),
+                                                                args.run_id.to_string(),
+                                                                args.current_subvolume.to_string(),
+                                                                args.current_phase.to_string(),
+                                                                args.current_item,
+                                                                args.total_items,
+                                                                args.bytes_transferred, 
+                                                                args.transfer_rate_mb, 
+                                                                args.completed
+                                                            )) {
                                                                 eprintln!("DEBUG: Failed to send progress data to main thread: {}", e);
                                                                 break;
                                                             }
@@ -310,12 +334,14 @@ mod imp {
             glib::source::idle_add_local(move || {
                 // Check for new progress data from background thread
                 match receiver.try_recv() {
-                    Ok((bytes_transferred, transfer_rate_mb, completed)) => {
+                    Ok((rule_uuid, run_id, current_subvolume, current_phase_str, current_item, total_items, bytes_transferred, transfer_rate_mb, completed)) => {
                         Self::update_progress_ui(
                             &progress_icon,
                             &check_icon,
                             &progress_bar, 
                             &progress_percentage,
+                            &current_phase_label,
+                            &phase_history_list,
                             &progress_stack,
                             &completion_status_label,
                             &completion_time_label,
@@ -326,7 +352,15 @@ mod imp {
                             &progress_button,
                             &current_backup_started_toast,
                             &current_backup_completed_toast,
-                            &backup_session_active,
+                            &current_phase,
+                            &phase_history,
+                            &current_run_id,
+                            rule_uuid,
+                            run_id,
+                            current_subvolume,
+                            current_phase_str,
+                            current_item,
+                            total_items,
                             bytes_transferred,
                             transfer_rate_mb,
                             completed
@@ -379,6 +413,8 @@ mod imp {
             check_icon: &std::cell::RefCell<Option<gtk::Image>>,
             progress_bar: &gtk::ProgressBar,
             progress_percentage: &gtk::Label,
+            current_phase_label: &gtk::Label,
+            phase_history_list: &gtk::ListBox,
             progress_stack: &gtk::Stack,
             _completion_status_label: &gtk::Label,
             completion_time_label: &gtk::Label,
@@ -389,11 +425,87 @@ mod imp {
             progress_button: &gtk::MenuButton,
             current_backup_started_toast: &std::cell::RefCell<Option<adw::Toast>>,
             current_backup_completed_toast: &std::cell::RefCell<Option<adw::Toast>>,
-            backup_session_active: &std::cell::RefCell<bool>,
+            _current_phase: &std::cell::RefCell<String>,
+            phase_history: &std::cell::RefCell<Vec<(String, String)>>,
+            current_run_id: &std::cell::RefCell<Option<String>>,
+            _rule_uuid: String,
+            run_id: String,
+            current_subvolume: String,
+            current_phase_str: String,
+            current_item: u32,
+            total_items: u32,
             bytes_transferred: u64,
             transfer_rate_mb: f64,
             completed: bool,
         ) {
+            // Update current run ID if it's new
+            let mut stored_run_id = current_run_id.borrow_mut();
+            let is_new_session = stored_run_id.as_ref() != Some(&run_id);
+            if is_new_session {
+                *stored_run_id = Some(run_id.clone());
+                // Clear phase history for new session
+                phase_history.borrow_mut().clear();
+                // Remove all existing phase history items from UI
+                while let Some(child) = phase_history_list.first_child() {
+                    phase_history_list.remove(&child);
+                }
+            }
+            drop(stored_run_id);
+            
+            // Update current phase display
+            let phase_display = if current_subvolume == "all" {
+                current_phase_str.clone()
+            } else {
+                format!("{}: {}", current_subvolume, current_phase_str)
+            };
+            current_phase_label.set_text(&phase_display);
+            
+            // Add to phase history if phase has changed
+            let mut phase_history_vec = phase_history.borrow_mut();
+            let should_add_to_history = if let Some((_, last_phase)) = phase_history_vec.last() {
+                last_phase != &phase_display
+            } else {
+                true
+            };
+            
+            if should_add_to_history {
+                let timestamp = chrono::Local::now().format("%H:%M:%S").to_string();
+                phase_history_vec.push((timestamp.clone(), phase_display.clone()));
+                
+                // Add to UI
+                let row = gtk::ListBoxRow::new();
+                let box_widget = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                box_widget.set_margin_start(8);
+                box_widget.set_margin_end(8);
+                box_widget.set_margin_top(4);
+                box_widget.set_margin_bottom(4);
+                
+                let time_label = gtk::Label::new(Some(&timestamp));
+                time_label.set_halign(gtk::Align::Start);
+                time_label.add_css_class("monospace");
+                time_label.add_css_class("dim-label");
+                time_label.set_width_chars(8);
+                
+                let phase_label = gtk::Label::new(Some(&phase_display));
+                phase_label.set_halign(gtk::Align::Start);
+                phase_label.set_hexpand(true);
+                phase_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                
+                box_widget.append(&time_label);
+                box_widget.append(&phase_label);
+                row.set_child(Some(&box_widget));
+                
+                phase_history_list.append(&row);
+                
+                // Auto-scroll to bottom
+                if let Some(adj) = phase_history_list.parent()
+                    .and_then(|p| p.downcast::<gtk::ScrolledWindow>().ok())
+                    .map(|sw| sw.vadjustment()) {
+                    adj.set_value(adj.upper() - adj.page_size());
+                }
+            }
+            drop(phase_history_vec);
+            
             if completed {
                 // Backup completed - only show toast if we were actually in progress
                 let was_in_progress = *backup_in_progress.borrow();
@@ -404,24 +516,26 @@ mod imp {
                     *backup_in_progress.borrow_mut() = false;
                     *backup_completed.borrow_mut() = true;
                     
-                    // Show backup completed toast only once per session
-                    if *backup_session_active.borrow() {
-                        *backup_session_active.borrow_mut() = false; // End the session
+                    // Show backup completed toast only once per run_id
+                    let current_stored_run_id = current_run_id.borrow().clone();
+                    if current_stored_run_id.as_ref() == Some(&run_id) {
+                        // Dismiss backup started toast if it exists
+                        if let Some(toast) = current_backup_started_toast.borrow_mut().take() {
+                            toast.dismiss();
+                        }
                         
                         if let Some(app_window) = progress_button.root().and_then(|w| w.downcast::<crate::ui::widgets::AppWindow>().ok()) {
-                            // Dismiss the started toast if it exists (for immediate succession)
-                            if let Some(started_toast) = current_backup_started_toast.borrow_mut().take() {
-                                started_toast.dismiss();
-                            }
-                            
                             let toast = adw::Toast::new("Backup completed successfully");
-                            toast.set_timeout(5); // 5 seconds timeout
+                            toast.set_timeout(5);
                             
-                            // Store reference to the toast so we can dismiss it if needed
+                            // Store the toast reference
                             *current_backup_completed_toast.borrow_mut() = Some(toast.clone());
                             
                             app_window.toast_overlay().add_toast(toast);
                         }
+                        
+                        // Clear the current run_id to mark session as completed
+                        *current_run_id.borrow_mut() = None;
                     }
                     
                     // Refresh the subvolumes when backup is completed
@@ -435,84 +549,74 @@ mod imp {
                         }
                     }
                     
-                    // Get current time for completion timestamp
+                    // Update completion time
                     let now = chrono::Local::now();
-                    let completion_time = now.format("%I:%M %p on %b %d").to_string();
-                    *backup_completion_time.borrow_mut() = Some(completion_time.clone());
-                    
-                    // Hide progress icon and show check icon
-                    if let Some(icon) = progress_icon.borrow().as_ref() {
-                        icon.set_visible(false);
-                    }
-                    if let Some(check) = check_icon.borrow().as_ref() {
-                        check.set_visible(true);
-                    }
+                    let completion_time = now.format("%H:%M").to_string();
+                    completion_time_label.set_text(&format!("Completed at {}", completion_time));
+                    *backup_completion_time.borrow_mut() = Some(completion_time);
                     
                     // Switch to completion view in popover
                     progress_stack.set_visible_child_name("completed");
-                    completion_time_label.set_text(&format!("Completed at {}", completion_time));
+                    
+                    // Update progress icon to show completion
+                    if let Some(ref check_icon_widget) = *check_icon.borrow() {
+                        check_icon_widget.set_visible(true);
+                    }
+                    if let Some(ref progress_icon_widget) = *progress_icon.borrow() {
+                        progress_icon_widget.set_visible(false);
+                    }
                 }
-                
             } else {
                 // Backup in progress
                 let was_in_progress = *backup_in_progress.borrow();
-                let session_active = *backup_session_active.borrow();
+                let current_stored_run_id = current_run_id.borrow().clone();
                 
-                // Only show started toast on the first progress signal of the entire session
-                if !was_in_progress && !session_active {
+                // Only show "started" toast once per run_id when we first start
+                if !was_in_progress && current_stored_run_id.as_ref() != Some(&run_id) {
                     *backup_in_progress.borrow_mut() = true;
-                    *backup_completed.borrow_mut() = false;
-                    *backup_session_active.borrow_mut() = true; // Start a new session
                     
                     if let Some(app_window) = progress_button.root().and_then(|w| w.downcast::<crate::ui::widgets::AppWindow>().ok()) {
-                        // Dismiss any existing completion toast before showing started toast
-                        if let Some(completion_toast) = current_backup_completed_toast.borrow_mut().take() {
-                            completion_toast.dismiss();
-                        }
-                        
                         let toast = adw::Toast::new("Backup started successfully");
-                        toast.set_timeout(10); // 10 seconds timeout
+                        toast.set_timeout(3);
                         
-                        // Store reference to the toast so we can dismiss it later
+                        // Store the toast reference
                         *current_backup_started_toast.borrow_mut() = Some(toast.clone());
                         
                         app_window.toast_overlay().add_toast(toast);
                     }
                 }
                 
-                // Update progress UI (always do this for progress updates)
+                // Always update to active progress state
                 *backup_in_progress.borrow_mut() = true;
                 *backup_completed.borrow_mut() = false;
                 
-                // Show the progress button if not already shown
+                // Switch to progress view in popover
+                progress_stack.set_visible_child_name("progress");
+                
+                // Update progress bar and percentage
+                if total_items > 0 {
+                    let fraction = current_item as f64 / total_items as f64;
+                    progress_bar.set_fraction(fraction);
+                    progress_percentage.set_text(&format!("{}%", (fraction * 100.0) as i32));
+                } else {
+                    // Show transfer rate when no specific progress items
+                    let mb_transferred = bytes_transferred as f64 / (1024.0 * 1024.0);
+                    progress_percentage.set_text(&format!("{:.1} MB/s ({:.1} MB)", transfer_rate_mb, mb_transferred));
+                }
+                
+                // Show the progress button if not already visible
                 if !*progress_button_shown.borrow() {
                     progress_button.set_visible(true);
                     *progress_button_shown.borrow_mut() = true;
                 }
                 
-                // Show progress icon and hide check icon
-                if let Some(icon) = progress_icon.borrow().as_ref() {
-                    icon.set_visible(true);
+                // Update progress icon visibility
+                if let Some(ref check_icon_widget) = *check_icon.borrow() {
+                    check_icon_widget.set_visible(false);
                 }
-                if let Some(check) = check_icon.borrow().as_ref() {
-                    check.set_visible(false);
+                if let Some(ref progress_icon_widget) = *progress_icon.borrow() {
+                    progress_icon_widget.set_visible(true);
                 }
-                
-                // Switch to progress view in popover
-                progress_stack.set_visible_child_name("progress");
-                
-                // Since we don't know total size, show transfer rate as a pulsing progress
-                // Normalize transfer rate to a progress value (assume max ~50MB/s for full progress)
-                let pulse_progress = (transfer_rate_mb / 50.0).min(1.0).max(0.1);
-                
-                if let Some(icon) = progress_icon.borrow().as_ref() {
-                    icon.set_progress(pulse_progress);
-                }
-                progress_bar.set_fraction(pulse_progress);
-                
-                // Show transfer rate and data transferred
-                let mb_transferred = bytes_transferred as f64 / (1024.0 * 1024.0);
-                progress_percentage.set_text(&format!("{:.1} MB/s ({:.1} MB)", transfer_rate_mb, mb_transferred));
             }
         }
         

@@ -362,12 +362,15 @@ impl Service<'static> {
         ctxt: &zbus::SignalContext<'_>,
         rule_uuid: &str,
         run_id: &str,
+        current_subvolume_index: u32,
+        total_subvolumes: u32,
         current_subvolume: &str,
+        current_phase_index: u32,
+        total_phases: u32,
         current_phase: &str,
-        current_item: u32,
-        total_items: u32,
-        bytes_transferred: u64,
-        transfer_rate_mb: f64,
+        bytes_transferred: Optional<u64>, // None for non-transfer phases
+        total_bytes: Optional<u64>, // None for indeterminate progress
+        transfer_rate_mb: Optional<f64>, // None for non-transfer phases
         completed: bool,
     ) -> zbus::Result<()>;
 

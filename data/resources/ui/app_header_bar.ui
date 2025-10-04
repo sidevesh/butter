@@ -144,6 +144,51 @@
                             </style>
                           </object>
                         </child>
+                        
+                        <child>
+                          <object class="GtkLabel" id="current_phase_label">
+                            <property name="label">Preparing...</property>
+                            <property name="halign">start</property>
+                            <property name="margin_top">8</property>
+                            <style>
+                              <class name="dim-label"/>
+                            </style>
+                          </object>
+                        </child>
+                        
+                        <child>
+                          <object class="GtkSeparator">
+                            <property name="margin_top">8</property>
+                            <property name="margin_bottom">8</property>
+                          </object>
+                        </child>
+                        
+                        <child>
+                          <object class="GtkLabel">
+                            <property name="label">Phase History:</property>
+                            <property name="halign">start</property>
+                            <style>
+                              <class name="caption-heading"/>
+                            </style>
+                          </object>
+                        </child>
+                        
+                        <child>
+                          <object class="GtkScrolledWindow">
+                            <property name="vexpand">true</property>
+                            <property name="hscrollbar_policy">never</property>
+                            <property name="max_content_height">200</property>
+                            <property name="propagate_natural_height">true</property>
+                            <child>
+                              <object class="GtkListBox" id="phase_history_list">
+                                <property name="selection_mode">none</property>
+                                <style>
+                                  <class name="background"/>
+                                </style>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
                       </object>
                     </property>
                   </object>

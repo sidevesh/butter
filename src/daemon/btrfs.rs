@@ -674,6 +674,42 @@ async fn send_backup_progress_signal(
     Ok(())
 }
 
+/// Helper function to send backup progress signal synchronously
+pub fn send_backup_progress_sync(
+    connection: Option<Arc<Connection>>,
+    rule_uuid: Option<String>,
+    run_id: Option<uuid::Uuid>,
+    current_subvolume: &str,
+    current_phase: &str,
+    current_item: u32,
+    total_items: u32,
+    bytes_transferred: u64,
+    transfer_rate_mb: f64,
+    completed: bool,
+) {
+    if let Some(ref conn) = connection {
+        let rule_uuid_str = rule_uuid.as_ref().map(|s| s.as_str()).unwrap_or("");
+        let run_id_str = run_id.map(|id| id.to_string()).unwrap_or_else(|| "".to_string());
+        
+        if let Ok(rt) = tokio::runtime::Runtime::new() {
+            let _ = rt.block_on(async {
+                send_backup_progress_signal(
+                    conn,
+                    &rule_uuid_str,
+                    &run_id_str,
+                    current_subvolume,
+                    current_phase,
+                    current_item,
+                    total_items,
+                    bytes_transferred,
+                    transfer_rate_mb,
+                    completed,
+                ).await
+            });
+        }
+    }
+}
+
 /// Send D-Bus signal for deletion progress updates
 pub async fn send_deletion_progress_signal(
     connection: &Connection,

@@ -935,9 +935,41 @@ impl Rule {
         let run_id = Some(Uuid::new_v4());
         eprintln!("DEBUG: generated run_id: {:?}", run_id);
         
+        // Send backup started signal
+        crate::daemon::btrfs::send_backup_progress_sync(
+            connection.clone(),
+            Some(self.uuid.to_string()),
+            run_id,
+            "all",
+            "Backup started",
+            0,
+            100,
+            0,
+            0.0,
+            false,
+        );
+        
         // First phase: Take all snapshots without external backup
         let mut created_snapshots = Vec::new();
-        for subvol in &self.subvolumes {
+        for (index, subvol) in self.subvolumes.iter().enumerate() {
+            let subvol_name = subvol.path.file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("unknown");
+                
+            // Send progress for snapshot preparation
+            crate::daemon::btrfs::send_backup_progress_sync(
+                connection.clone(),
+                Some(self.uuid.to_string()),
+                run_id,
+                subvol_name,
+                "Preparing snapshot",
+                index as u32,
+                self.subvolumes.len() as u32,
+                0,
+                0.0,
+                false,
+            );
+            
             log::info!(
                 "creating a snapshot from '{}' in '{}'",
                 subvol.path.display(),
@@ -945,11 +977,39 @@ impl Rule {
             );
             eprintln!("DEBUG: processing subvolume {} -> {}", subvol.path.display(), subvol.target_dir.display());
             
+            // Send progress for snapshot creation
+            crate::daemon::btrfs::send_backup_progress_sync(
+                connection.clone(),
+                Some(self.uuid.to_string()),
+                run_id,
+                subvol_name,
+                "Creating snapshot",
+                index as u32,
+                self.subvolumes.len() as u32,
+                0,
+                0.0,
+                false,
+            );
+            
             let ret = subvol.snapshot_local_only(self, force_run, connection.clone(), run_id);
             match ret {
                 Ok(snapshot_path) => {
                     created_snapshots.push(snapshot_path);
                     eprintln!("DEBUG: snapshot succeeded for {}", subvol.path.display());
+                    
+                    // Send progress for snapshot completed
+                    crate::daemon::btrfs::send_backup_progress_sync(
+                        connection.clone(),
+                        Some(self.uuid.to_string()),
+                        run_id,
+                        subvol_name,
+                        "Snapshot created",
+                        (index + 1) as u32,
+                        self.subvolumes.len() as u32,
+                        0,
+                        0.0,
+                        false,
+                    );
                 }
                 Err(e) => {
                     log::error!(
@@ -969,8 +1029,37 @@ impl Rule {
         
         if should_prepare_external_backup && !created_snapshots.is_empty() {
             eprintln!("DEBUG: SMB fields configured, preparing external backup resources for batch operation");
+            
+            // Send progress for SMB preparation
+            crate::daemon::btrfs::send_backup_progress_sync(
+                connection.clone(),
+                Some(self.uuid.to_string()),
+                run_id,
+                "all",
+                "Preparing SMB connection",
+                0,
+                100,
+                0,
+                0.0,
+                false,
+            );
+            
             let smb_username = if self.smb_username.is_empty() { None } else { Some(self.smb_username.as_str()) };
             let smb_password = if self.smb_password.is_empty() { None } else { Some(self.smb_password.as_str()) };
+            
+            // Send progress for mounting SMB
+            crate::daemon::btrfs::send_backup_progress_sync(
+                connection.clone(),
+                Some(self.uuid.to_string()),
+                run_id,
+                "all",
+                "Mounting SMB share",
+                10,
+                100,
+                0,
+                0.0,
+                false,
+            );
             
             match prepare_external_backup_resources(
                 &self.smb_server, 
@@ -982,9 +1071,41 @@ impl Rule {
                 Ok(resources) => {
                     eprintln!("DEBUG: External backup resources prepared successfully for batch operation");
                     
+                    // Send progress for sparsefile mounted
+                    crate::daemon::btrfs::send_backup_progress_sync(
+                        connection.clone(),
+                        Some(self.uuid.to_string()),
+                        run_id,
+                        "all",
+                        "Sparsefile mounted",
+                        20,
+                        100,
+                        0,
+                        0.0,
+                        false,
+                    );
+                    
                     // Send all created snapshots to external backup
-                    for snapshot_path in &created_snapshots {
+                    for (snapshot_index, snapshot_path) in created_snapshots.iter().enumerate() {
+                        let snapshot_name = snapshot_path.file_name()
+                            .and_then(|name| name.to_str())
+                            .unwrap_or("unknown");
+                            
                         eprintln!("DEBUG: Starting backup send operation for {} to {}", snapshot_path.display(), resources.sparsefile_mount_point);
+                        
+                        // Send progress for starting snapshot backup
+                        crate::daemon::btrfs::send_backup_progress_sync(
+                            connection.clone(),
+                            Some(self.uuid.to_string()),
+                            run_id,
+                            snapshot_name,
+                            "Starting backup transfer",
+                            30 + (snapshot_index * 60 / created_snapshots.len()) as u32,
+                            100,
+                            0,
+                            0.0,
+                            false,
+                        );
                         
                         // Find the most recent previous snapshot for incremental backup
                         let parent_snapshot_path = find_previous_snapshot(&snapshot_path);
@@ -999,6 +1120,20 @@ impl Rule {
                         ) {
                             Ok(_) => {
                                 eprintln!("DEBUG: Backup send completed successfully for {}", snapshot_path.display());
+                                
+                                // Send progress for snapshot backup completed
+                                crate::daemon::btrfs::send_backup_progress_sync(
+                                    connection.clone(),
+                                    Some(self.uuid.to_string()),
+                                    run_id,
+                                    snapshot_name,
+                                    "Backup transfer completed",
+                                    30 + ((snapshot_index + 1) * 60 / created_snapshots.len()) as u32,
+                                    100,
+                                    0,
+                                    0.0,
+                                    false,
+                                );
                             },
                             Err(e) => {
                                 eprintln!("DEBUG: Failed to send backup for {}: {}", snapshot_path.display(), e);
@@ -1031,12 +1166,40 @@ impl Rule {
                         resources.credentials_file.as_deref() // Clean up credentials file
                     );
                     eprintln!("DEBUG: External backup resources cleaned up after batch operation");
+                    
+                    // Send final backup completed signal
+                    crate::daemon::btrfs::send_backup_progress_sync(
+                        connection.clone(),
+                        Some(self.uuid.to_string()),
+                        run_id,
+                        "all",
+                        "Backup completed successfully",
+                        100,
+                        100,
+                        0,
+                        0.0,
+                        true,
+                    );
                 }
                 Err(err) => {
                     eprintln!("DEBUG: Failed to prepare external backup resources: {}", err);
                     log::error!("Failed to prepare external backup resources: {}", err);
                 }
             }
+        } else if !created_snapshots.is_empty() {
+            // Send completion signal even when no external backup is configured
+            crate::daemon::btrfs::send_backup_progress_sync(
+                connection.clone(),
+                Some(self.uuid.to_string()),
+                run_id,
+                "all",
+                "Snapshot creation completed",
+                100,
+                100,
+                0,
+                0.0,
+                true,
+            );
         }
         
         eprintln!("DEBUG: snapshot_with_options completed");
