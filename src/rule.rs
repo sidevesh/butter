@@ -1020,9 +1020,9 @@ impl Rule {
             connection.clone(),
             Some(self.uuid.to_string()),
             run_id,
-            1, // current_subvolume_index - overall start
-            self.subvolumes.len() as u32, // total_subvolumes - actual count
-            "all",
+            None, // current_subvolume_index - not subvolume-specific
+            None, // total_subvolumes - not subvolume-specific
+            None, // current_subvolume - not subvolume-specific
             start_phase, // current_phase_index - initial phase
             total_phases, // dynamic total_phases
             "Backup started",
@@ -1044,9 +1044,9 @@ impl Rule {
                 connection.clone(),
                 Some(self.uuid.to_string()),
                 run_id,
-                (index + 1) as u32, // current_subvolume_index (1-based)
-                self.subvolumes.len() as u32, // total_subvolumes
-                subvol_name,
+                Some((index + 1) as u32), // current_subvolume_index (1-based)
+                Some(self.subvolumes.len() as u32), // total_subvolumes
+                Some(subvol_name),
                 snapshot_phase_index, // current_phase_index - snapshot creation phase
                 total_phases, // dynamic total_phases
                 "Preparing snapshot",
@@ -1068,9 +1068,9 @@ impl Rule {
                 connection.clone(),
                 Some(self.uuid.to_string()),
                 run_id,
-                (index + 1) as u32, // current_subvolume_index (1-based)
-                self.subvolumes.len() as u32, // total_subvolumes
-                subvol_name,
+                Some((index + 1) as u32), // current_subvolume_index (1-based)
+                Some(self.subvolumes.len() as u32), // total_subvolumes
+                Some(subvol_name),
                 snapshot_phase_index, // current_phase_index - snapshot creation phase
                 total_phases, // dynamic total_phases
                 "Creating snapshot",
@@ -1091,9 +1091,9 @@ impl Rule {
                         connection.clone(),
                         Some(self.uuid.to_string()),
                         run_id,
-                        (index + 1) as u32, // current_subvolume_index (1-based)
-                        self.subvolumes.len() as u32, // total_subvolumes
-                        subvol_name,
+                        Some((index + 1) as u32), // current_subvolume_index (1-based)
+                        Some(self.subvolumes.len() as u32), // total_subvolumes
+                        Some(subvol_name),
                         snapshot_phase_index, // current_phase_index - snapshot creation phase
                         total_phases, // dynamic total_phases
                         "Snapshot created",
@@ -1126,9 +1126,9 @@ impl Rule {
                 connection.clone(),
                 Some(self.uuid.to_string()),
                 run_id,
-                1, // current_subvolume_index - all subvolumes
-                1, // total_subvolumes - combined operation
-                "all",
+                None, // current_subvolume_index - not subvolume-specific
+                None, // total_subvolumes - not subvolume-specific
+                None, // current_subvolume - not subvolume-specific
                 smb_mount_phase_index, // current_phase_index - SMB mounting phase
                 total_phases, // dynamic total_phases
                 "Mounting SMB share",
@@ -1153,9 +1153,9 @@ impl Rule {
                         connection.clone(),
                         Some(self.uuid.to_string()),
                         run_id,
-                        1, // current_subvolume_index - starting external backup
-                        self.subvolumes.len() as u32, // total_subvolumes - actual count
-                        "all",
+                        None, // current_subvolume_index - not subvolume-specific
+                        None, // total_subvolumes - not subvolume-specific
+                        None, // current_subvolume - not subvolume-specific
                         smb_mount_phase_index, // current_phase_index - mounting complete
                         total_phases, // dynamic total_phases
                         "Sparsefile mounted",
@@ -1178,9 +1178,9 @@ impl Rule {
                             connection.clone(),
                             Some(self.uuid.to_string()),
                             run_id,
-                            (snapshot_index + 1) as u32, // current_subvolume_index for this snapshot
-                            created_snapshots.len() as u32, // total_subvolumes being transferred
-                            snapshot_name,
+                            Some((snapshot_index + 1) as u32), // current_subvolume_index for this snapshot
+                            Some(created_snapshots.len() as u32), // total_subvolumes being transferred
+                            Some(snapshot_name),
                             transfer_phase_index, // current_phase_index - transfer phase
                             total_phases, // dynamic total_phases
                             "Starting backup transfer",
@@ -1209,9 +1209,9 @@ impl Rule {
                                     connection.clone(),
                                     Some(self.uuid.to_string()),
                                     run_id,
-                                    (snapshot_index + 1) as u32, // current_subvolume_index for this snapshot
-                                    created_snapshots.len() as u32, // total_subvolumes being transferred
-                                    snapshot_name,
+                                    Some((snapshot_index + 1) as u32), // current_subvolume_index for this snapshot
+                                    Some(created_snapshots.len() as u32), // total_subvolumes being transferred
+                                    Some(snapshot_name),
                                     transfer_phase_index, // current_phase_index - transfer phase
                                     total_phases, // dynamic total_phases
                                     "Backup transfer completed",
@@ -1248,9 +1248,9 @@ impl Rule {
                         connection.clone(),
                         Some(self.uuid.to_string()),
                         run_id,
-                        1, // current_subvolume_index - all subvolumes
-                        1, // total_subvolumes - combined operation
-                        "all",
+                        None, // current_subvolume_index - not subvolume-specific
+                        None, // total_subvolumes - not subvolume-specific
+                        None, // current_subvolume - not subvolume-specific
                         smb_cleanup_phase_index, // current_phase_index - SMB cleanup phase
                         total_phases, // dynamic total_phases
                         "Cleaning up SMB resources",
@@ -1276,9 +1276,9 @@ impl Rule {
                         connection.clone(),
                         Some(self.uuid.to_string()),
                         run_id,
-                        self.subvolumes.len() as u32, // current_subvolume_index - all completed
-                        self.subvolumes.len() as u32, // total_subvolumes - actual count
-                        "all",
+                        None, // current_subvolume_index - not subvolume-specific
+                        None, // total_subvolumes - not subvolume-specific
+                        None, // current_subvolume - not subvolume-specific
                         smb_cleanup_phase_index, // current_phase_index - SMB cleanup phase
                         total_phases, // dynamic total_phases
                         "SMB cleanup completed",
@@ -1302,9 +1302,9 @@ impl Rule {
                 connection.clone(),
                 Some(self.uuid.to_string()),
                 run_id,
-                self.subvolumes.len() as u32, // current_subvolume_index - all completed
-                self.subvolumes.len() as u32, // total_subvolumes - actual count
-                "all",
+                None, // current_subvolume_index - not subvolume-specific
+                None, // total_subvolumes - not subvolume-specific
+                None, // current_subvolume - not subvolume-specific
                 completion_phase_index, // current_phase_index - completion phase
                 total_phases, // dynamic total_phases
                 "Backup completed successfully",
@@ -1319,9 +1319,9 @@ impl Rule {
                 connection.clone(),
                 Some(self.uuid.to_string()),
                 run_id,
-                self.subvolumes.len() as u32, // current_subvolume_index - all completed
-                self.subvolumes.len() as u32, // total_subvolumes - actual count
-                "all",
+                None, // current_subvolume_index - not subvolume-specific
+                None, // total_subvolumes - not subvolume-specific
+                None, // current_subvolume - not subvolume-specific
                 completion_phase_index, // current_phase_index - completion phase
                 total_phases, // dynamic total_phases
                 "Snapshot creation completed",
@@ -1439,15 +1439,7 @@ impl RuleSubvolume {
 
     fn snapshot_local_only(&self, rule: &Rule, force_run: bool, connection: Option<std::sync::Arc<zbus::Connection>>, run_id: Option<Uuid>, total_phases: u32, pre_hook_phase_index: u32, post_hook_phase_index: u32) -> anyhow::Result<PathBuf> {
         eprintln!("DEBUG: RuleSubvolume::snapshot_local_only called with force_run={}", force_run);
-        eprintln!("DEBUG: rule.snapshot_on_battery={}", rule.snapshot_on_battery);
-        eprintln!("DEBUG: is_power_available()={}", is_power_available());
         
-        if !force_run && !rule.snapshot_on_battery && !is_power_available() {
-            log::info!("snapshot skipped because power is not available");
-            eprintln!("DEBUG: snapshot skipped due to power check");
-            return Err(anyhow::anyhow!("snapshot skipped due to power check"));
-        }
-        eprintln!("DEBUG: power check passed, proceeding with snapshot");
         let mut name = RandomName::new();
         for _ in 0..16 {
             let target_path = self.target_dir.join(name.as_str());
@@ -1466,9 +1458,9 @@ impl RuleSubvolume {
                         Some(conn.clone()),
                         Some(rule.uuid.to_string()),
                         run_id,
-                        1, // current_subvolume_index - this subvolume
-                        1, // total_subvolumes - per subvolume operation  
-                        &self.path.file_name().and_then(|name| name.to_str()).unwrap_or("unknown"),
+                        Some(1), // current_subvolume_index - this subvolume
+                        Some(1), // total_subvolumes - per subvolume operation  
+                        Some(&self.path.file_name().and_then(|name| name.to_str()).unwrap_or("unknown")),
                         pre_hook_phase_index, // current_phase_index - pre-hook phase
                         total_phases, // total_phases from main function
                         "Executing pre-snapshot hook",
@@ -1520,9 +1512,9 @@ impl RuleSubvolume {
                                 Some(conn.clone()),
                                 Some(rule.uuid.to_string()),
                                 run_id,
-                                1, // current_subvolume_index - this subvolume
-                                1, // total_subvolumes - per subvolume operation
-                                &self.path.file_name().and_then(|name| name.to_str()).unwrap_or("unknown"),
+                                Some(1), // current_subvolume_index - this subvolume
+                                Some(1), // total_subvolumes - per subvolume operation
+                                Some(&self.path.file_name().and_then(|name| name.to_str()).unwrap_or("unknown")),
                                 pre_hook_phase_index, // current_phase_index - pre-hook phase
                                 total_phases, // total_phases from main function
                                 "Pre-snapshot hook completed",
@@ -1554,9 +1546,9 @@ impl RuleSubvolume {
                                 Some(conn.clone()),
                                 Some(rule.uuid.to_string()),
                                 run_id,
-                                1, // current_subvolume_index - this subvolume
-                                1, // total_subvolumes - per subvolume operation
-                                &self.path.file_name().and_then(|name| name.to_str()).unwrap_or("unknown"),
+                                Some(1), // current_subvolume_index - this subvolume
+                                Some(1), // total_subvolumes - per subvolume operation
+                                Some(&self.path.file_name().and_then(|name| name.to_str()).unwrap_or("unknown")),
                                 post_hook_phase_index, // current_phase_index - post-hook phase
                                 total_phases, // total_phases from main function
                                 "Executing post-snapshot hook",
@@ -1604,9 +1596,9 @@ impl RuleSubvolume {
                                 Some(conn.clone()),
                                 Some(rule.uuid.to_string()),
                                 run_id,
-                                1, // current_subvolume_index - this subvolume
-                                1, // total_subvolumes - per subvolume operation
-                                &self.path.file_name().and_then(|name| name.to_str()).unwrap_or("unknown"),
+                                Some(1), // current_subvolume_index - this subvolume
+                                Some(1), // total_subvolumes - per subvolume operation
+                                Some(&self.path.file_name().and_then(|name| name.to_str()).unwrap_or("unknown")),
                                 post_hook_phase_index, // current_phase_index - post-hook phase
                                 total_phases, // total_phases from main function
                                 "Post-snapshot hook completed",

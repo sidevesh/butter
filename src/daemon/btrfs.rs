@@ -701,9 +701,9 @@ pub fn send_backup_progress_sync(
     connection: Option<Arc<Connection>>,
     rule_uuid: Option<String>,
     run_id: Option<uuid::Uuid>,
-    current_subvolume_index: u32,
-    total_subvolumes: u32,
-    current_subvolume: &str,
+    current_subvolume_index: Option<u32>, // None for non-subvolume operations
+    total_subvolumes: Option<u32>, // None for non-subvolume operations
+    current_subvolume: Option<&str>, // None for non-subvolume operations
     current_phase_index: u32,
     total_phases: u32,
     current_phase: &str,
@@ -722,9 +722,9 @@ pub fn send_backup_progress_sync(
                     conn,
                     &rule_uuid_str,
                     &run_id_str,
-                    current_subvolume_index,
-                    total_subvolumes,
-                    current_subvolume,
+                    current_subvolume_index.unwrap_or(0), // Use 0 as placeholder for non-subvolume operations
+                    total_subvolumes.unwrap_or(0), // Use 0 as placeholder for non-subvolume operations
+                    current_subvolume.unwrap_or(""), // Use empty string as placeholder for non-subvolume operations
                     current_phase_index,
                     total_phases,
                     current_phase,
